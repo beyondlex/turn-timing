@@ -22,6 +22,24 @@ def find_rollout(thread_id):
     return None
 
 
+def latest_rollout():
+    """Return the most recently modified rollout file, or None."""
+    sessions = codex_home() / "sessions"
+    if not sessions.is_dir():
+        return None
+    newest = None
+    newest_mtime = -1.0
+    for path in sessions.rglob("rollout-*.jsonl"):
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        if mtime > newest_mtime:
+            newest = path
+            newest_mtime = mtime
+    return newest
+
+
 def duration_seconds(value):
     """Convert a {secs, nanos} duration into seconds."""
     if isinstance(value, dict):

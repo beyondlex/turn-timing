@@ -55,3 +55,27 @@ an empty or partial view instead of a wrong number.
 ```sh
 python3 -m unittest discover -s plugins/turn-timing/tests
 ```
+
+## Detailed report after a turn
+
+The statusline stays compact. For a full breakdown, run the report from inside
+the TUI with a local shell call (no model turn, nothing interrupted):
+
+```
+!turn-timing-report
+```
+
+It defaults to the current thread via `CODEX_THREAD_ID` and shows wall time,
+first-token latency, tool share, per-category p50/p90/max, a duration
+histogram, the slowest calls, and a chronological timeline.
+
+Options:
+
+- `--turns N` show the last N turns
+- `--turn <id-prefix>` show one specific turn
+- `--thread <id>` or `--file <path>` pick another log
+- `--calls N` how many slow calls per turn
+- `--full` do not truncate long commands
+
+If `turn-timing-report` is not on `PATH`, run the bundled launcher:
+`!plugins/turn-timing/bin/turn-timing-report`.
