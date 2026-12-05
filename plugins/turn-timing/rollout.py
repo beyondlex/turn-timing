@@ -209,6 +209,7 @@ def parse_turns(path):
                 turn = {
                     "turn_id": payload.get("turn_id"),
                     "started_at": payload.get("started_at"),
+                    "started_ts": parse_timestamp(record.get("timestamp")),
                     "completed_at": None,
                     "duration_ms": None,
                     "time_to_first_token_ms": None,
@@ -216,6 +217,9 @@ def parse_turns(path):
                     "calls": [],
                     "reasoning_seconds": 0.0,
                     "answer_seconds": 0.0,
+                    "model_seconds": 0.0,
+                    "last_ts": parse_timestamp(record.get("timestamp")),
+                    "pending_calls": {},
                 }
                 turns.append(turn)
                 if turn["turn_id"]:
@@ -228,6 +232,13 @@ def parse_turns(path):
                 turn = by_id.get(payload.get("turn_id")) or current
                 if turn is None:
                     continue
+                now = parse_timestamp(record.get("timestamp"))
+                if now is not None:
+                    turn["last_ts"] = now
+                    if turn["started_ts"] is not None:
+                        turn["measured_seconds"] = max(
+                            turn.get("measured_seconds") or 0.0, now - turn["started_ts"]
+                        )
                 turn["completed_at"] = payload.get("completed_at")
                 turn["duration_ms"] = payload.get("duration_ms")
                 turn["time_to_first_token_ms"] = payload.get("time_to_first_token_ms")
@@ -241,6 +252,27 @@ def parse_turns(path):
                     cursor = None
                 continue
 
+            # Track tool start/end timestamps so the wait is measured from the
+            # timeline, not from the unreliable per-call duration field.
+            if record.get("type") == "response_item":
+                now = parse_timestamp(record.get("timestamp"))
+                call_id = payload.get("call_id")
+                if now is not None and call_id:
+                    turn = current
+                    if turn is not None:
+                        turn["last_ts"] = max(turn.get("last_ts") or 0.0, now)
+                        pending = turn.setdefault("pending_calls", {})
+                        if payload.get("type") == "function_call":
+                            pending[call_id] = now
+                        elif payload.get("type") == "function_call_output":
+                            started = pending.pop(call_id, None)
+                            if started is not None:
+                                turn["tool_span_seconds"] = (
+                                    turn.get("tool_span_seconds") or 0.0
+                                ) + max(0.0, now - started)
+                                turn["tool_spans"] = turn.get("tool_spans", 0) + 1
+                continue
+
             if kind == "item_completed":
                 item = payload.get("item")
                 if not isinstance(item, dict):
@@ -248,12 +280,17 @@ def parse_turns(path):
                 now = parse_timestamp(record.get("timestamp"))
                 turn = by_id.get(payload.get("turn_id")) or current
                 if turn is not None and now is not None and cursor is not None:
+                    turn["last_ts"] = max(turn.get("last_ts") or 0.0, now)
                     kind = item.get("type")
                     span = max(0.0, now - cursor)
                     if kind == "Reasoning":
                         turn["reasoning_seconds"] += span
+                        turn["model_seconds"] += span
                     elif kind == "AgentMessage":
                         turn["answer_seconds"] += span
+                        turn["model_seconds"] += span
+                    elif kind not in ("CommandExecution", "McpToolCall"):
+                        turn["model_seconds"] += span
                 if now is not None:
                     cursor = now
                 category, label = tool_label(item)
@@ -274,7 +311,6 @@ def parse_turns(path):
                         "timestamp": record.get("timestamp"),
                     }
                 )
-
     return turns
 
 
@@ -290,7 +326,11 @@ def percentile(values, fraction):
 def summarize(turn):
     """Aggregate one turn's calls into display-ready statistics."""
     calls = turn.get("calls") or []
-    total_tool = sum(call["seconds"] for call in calls)
+    span_tool = turn.get("tool_span_seconds")
+    total_tool = (
+        span_tool if isinstance(span_tool, (int, float)) and span_tool > 0
+        else sum(call["seconds"] for call in calls)
+    )
 
     groups = {}
     for call in calls:
@@ -311,6 +351,24 @@ def summarize(turn):
             }
         )
     categories.sort(key=lambda entry: entry["total"], reverse=True)
+
+    # Scale per-call durations so category/command totals match the measured
+    # span total; duration alone under-reports many fast commands.
+    duration_total = sum(call["seconds"] for call in calls)
+    scale = total_tool / duration_total if duration_total > 0 else 0.0
+
+    def scaled(entry):
+        return {
+            "count": entry["count"],
+            "total": entry["total"] * scale,
+            "p50": entry["p50"] * scale,
+            "p90": entry["p90"] * scale,
+            "max": entry["max"] * scale,
+        }
+
+    categories = [
+        {**scaled(entry), "category": entry["category"]} for entry in categories
+    ]
 
     commands = {}
     for call in calls:
@@ -333,6 +391,9 @@ def summarize(turn):
             }
         )
     by_command.sort(key=lambda entry: entry["total"], reverse=True)
+    by_command = [
+        {**scaled(entry), "command": entry["command"]} for entry in by_command
+    ]
 
     slowest = sorted(calls, key=lambda call: call["seconds"], reverse=True)[:3]
 
@@ -348,9 +409,39 @@ def summarize(turn):
     return {
         "call_count": len(calls),
         "tool_seconds": total_tool,
+        "tool_seconds_source": "span" if span_tool else "duration",
+        "model_seconds": turn.get("model_seconds") or 0.0,
+        "wall_seconds": turn_wall_seconds(turn),
         "categories": categories,
         "commands": by_command,
         "slowest": slowest,
         "histogram": histogram,
         "histogram_edges": edges,
     }
+
+
+def turn_wall_seconds(turn):
+    """Return the best available wall duration for a turn."""
+    wall = None
+    duration_ms = turn.get("duration_ms")
+    if isinstance(duration_ms, (int, float)) and duration_ms > 0:
+        wall = duration_ms / 1000.0
+    if wall is None:
+        measured = turn.get("measured_seconds")
+        if isinstance(measured, (int, float)) and measured > 0:
+            wall = measured
+    if wall is None:
+        started = turn.get("started_ts")
+        last = turn.get("last_ts")
+        if isinstance(started, (int, float)) and isinstance(last, (int, float)):
+            wall = max(0.0, last - started)
+    if wall is None:
+        started_at = turn.get("started_at")
+        if isinstance(started_at, (int, float)):
+            import time as _time
+            wall = max(0.0, _time.time() - started_at)
+    if wall is None:
+        return None
+    # A turn cannot be shorter than the time spent waiting on its tools.
+    span = turn.get("tool_span_seconds") or 0.0
+    return max(wall, span)

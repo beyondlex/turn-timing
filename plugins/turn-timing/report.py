@@ -89,8 +89,7 @@ def print_turn(index, total, turn, show_calls, full):
     stats = summarize(turn)
     calls = turn.get("calls") or []
     status = turn.get("status", "unknown")
-    duration_ms = turn.get("duration_ms")
-    elapsed = duration_ms / 1000.0 if isinstance(duration_ms, (int, float)) else None
+    elapsed = stats.get("wall_seconds")
     ttft = turn.get("time_to_first_token_ms")
 
     print(f"turn {index}/{total}  {turn.get('turn_id', '?')}  [{status}]")
@@ -103,6 +102,7 @@ def print_turn(index, total, turn, show_calls, full):
 
     reasoning = turn.get("reasoning_seconds") or 0.0
     answer = turn.get("answer_seconds") or 0.0
+    model = stats.get("model_seconds") or 0.0
     if reasoning or answer:
         print(
             f"  reasoning ~{fmt(reasoning)}  |  answer ~{fmt(answer)}"
@@ -110,12 +110,11 @@ def print_turn(index, total, turn, show_calls, full):
         )
 
     if elapsed:
-        accounted = reasoning + answer + stats["tool_seconds"]
+        accounted = model + stats["tool_seconds"]
         print(
             f"  time share of {fmt(elapsed)} wall:"
             f"  tools {pct(stats['tool_seconds'], elapsed)}"
-            f"  |  reasoning {pct(reasoning, elapsed)}"
-            f"  |  answer {pct(answer, elapsed)}"
+            f"  |  model {pct(model, elapsed)}"
             f"  |  other {pct(max(0.0, elapsed - accounted), elapsed)}"
         )
         print(f"  accounted: ~{fmt(accounted)} of {fmt(elapsed)} wall")

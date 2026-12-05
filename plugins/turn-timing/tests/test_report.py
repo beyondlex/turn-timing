@@ -24,7 +24,7 @@ class ReportTests(unittest.TestCase):
             },
             {
                 "type": "event_msg",
-                "timestamp": "2026-01-01T00:00:01Z",
+                "timestamp": "2026-01-01T00:00:05Z",
                 "payload": {
                     "type": "item_completed",
                     "turn_id": "t1",

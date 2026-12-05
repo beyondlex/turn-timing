@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 
-from rollout import find_rollout, parse_turns, summarize
+from rollout import find_rollout, parse_turns, summarize, turn_wall_seconds
 
 
 URI = "ui://turn-timing/footer"
@@ -286,13 +286,7 @@ def standard_chips(state):
 
 def turn_elapsed(turn):
     """Return wall-clock seconds for a turn, from the log when available."""
-    duration_ms = turn.get("duration_ms")
-    if isinstance(duration_ms, (int, float)) and duration_ms > 0:
-        return duration_ms / 1000.0
-    started = turn.get("started_at")
-    if isinstance(started, (int, float)):
-        return max(0.0, time.time() - started)
-    return None
+    return turn_wall_seconds(turn)
 
 
 def notice(state, message):
