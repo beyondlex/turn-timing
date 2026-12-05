@@ -57,7 +57,7 @@ def select_turns(turns, args):
     candidates = turns
     if not args.include_current and looks_like_report_turn(turns[-1]):
         candidates = turns[:-1]
-    count = max(1, args.turns)
+    count = max(1, args.turns or 1)
     return candidates[-count:] if candidates else turns[-count:]
 
 
@@ -214,6 +214,120 @@ def print_turn(index, total, turn, show_calls, full):
     print()
 
 
+def fmt_tokens(value):
+    if value is None:
+        return "-"
+    if value >= 1_000_000:
+        return f"{value / 1_000_000:.2f}M"
+    if value >= 1_000:
+        return f"{value / 1_000:.1f}k"
+    return str(int(value))
+
+
+def print_session_summary(turns, full):
+    """Print an aggregate view of every turn in the session."""
+    summaries = []
+    for turn in turns:
+        stats = summarize(turn)
+        wall = stats.get("wall_seconds") or 0.0
+        tool = stats.get("tool_seconds") or 0.0
+        model = stats.get("model_seconds") or 0.0
+        speed = stats.get("token_speed") or {}
+        summaries.append(
+            {
+                "turn": turn,
+                "stats": stats,
+                "wall": wall,
+                "tool": tool,
+                "model": model,
+                "tokens": speed.get("output_tokens") or 0,
+                "model_measured": speed.get("seconds") or 0.0,
+            }
+        )
+
+    total_wall = sum(item["wall"] for item in summaries)
+    total_tool = sum(item["tool"] for item in summaries)
+    total_model = sum(item["model"] for item in summaries)
+    total_tokens = sum(item["tokens"] for item in summaries)
+    total_model_time = sum(item["model_measured"] for item in summaries)
+    total_calls = sum(item["stats"]["call_count"] for item in summaries)
+    running = sum(1 for item in summaries if item["turn"].get("status") == "running")
+
+    print(
+        f"session: {len(summaries)} turns"
+        + (f" ({running} running)" if running else "")
+        + f"  |  wall {fmt(total_wall)}"
+    )
+    print(
+        f"  tools {fmt(total_tool)} ({pct(total_tool, total_wall)})"
+        f"  |  model {fmt(total_model)} ({pct(total_model, total_wall)})"
+        f"  |  calls {total_calls}"
+    )
+    if total_model_time > 0:
+        print(
+            f"  output {fmt_tokens(total_tokens)} tokens"
+            f"  |  avg {total_tokens / total_model_time:.0f} tok/s"
+        )
+    print()
+
+    print(
+        f"  {'#':>3}  {'turn':<10}{'status':<12}{'wall':>8}{'tools':>8}"
+        f"{'model':>8}{'calls':>7}{'tok/s':>7}"
+    )
+    for index, item in enumerate(summaries, start=1):
+        turn = item["turn"]
+        speed = item["stats"].get("token_speed")
+        speed_text = f"{speed['tokens_per_second']:.0f}" if speed else "-"
+        print(
+            f"  {index:>3}  {str(turn.get('turn_id', '?'))[:8]:<10}"
+            f"{str(turn.get('status', '?')):<12}"
+            f"{fmt(item['wall']):>8}{fmt(item['tool']):>8}"
+            f"{fmt(item['model']):>8}{item['stats']['call_count']:>7}"
+            f"{speed_text:>7}"
+        )
+    print()
+
+    categories = {}
+    commands = {}
+    for item in summaries:
+        for entry in item["stats"]["categories"]:
+            bucket = categories.setdefault(
+                entry["category"], {"count": 0, "total": 0.0}
+            )
+            bucket["count"] += entry["count"]
+            bucket["total"] += entry["total"]
+        for entry in item["stats"]["commands"]:
+            bucket = commands.setdefault(
+                entry["command"], {"count": 0, "total": 0.0}
+            )
+            bucket["count"] += entry["count"]
+            bucket["total"] += entry["total"]
+
+    if categories:
+        print("  by category")
+        for name, bucket in sorted(
+            categories.items(), key=lambda kv: kv[1]["total"], reverse=True
+        ):
+            print(
+                f"    {name:<24}{bucket['count']:>6} calls"
+                f"{fmt(bucket['total']):>9}"
+                f"  {pct(bucket['total'], total_wall):>5} wall"
+            )
+        print()
+
+    if commands:
+        print("  by command (shell)")
+        for name, bucket in sorted(
+            commands.items(), key=lambda kv: kv[1]["total"], reverse=True
+        )[:15]:
+            print(
+                f"    {shorten(name, 30, enabled=not full):<30}{bucket['count']:>6} calls"
+                f"{fmt(bucket['total']):>9}"
+                f"  {pct(bucket['total'], total_tool):>5} tools"
+            )
+        print()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="turn-timing-report",
@@ -223,7 +337,10 @@ def main(argv=None):
     parser.add_argument("--thread", help="Thread id to look up")
     parser.add_argument("--turn", help="Turn id prefix to show a specific turn")
     parser.add_argument(
-        "--turns", type=int, default=1, help="How many recent turns to show (default 1)"
+        "--turns",
+        type=int,
+        default=None,
+        help="Show per-turn detail for the last N turns",
     )
     parser.add_argument(
         "--calls", type=int, default=10, help="How many slow calls per turn (default 10)"
@@ -250,14 +367,22 @@ def main(argv=None):
         print(f"turn-timing: cannot read {path}: {error}", file=sys.stderr)
         return 1
 
+    print(f"log: {path}")
+    print()
+
+    if args.turn is None and args.turns is None:
+        visible = turns
+        if not args.include_current and looks_like_report_turn(turns[-1]):
+            visible = turns[:-1] or turns
+        print_session_summary(visible, args.full)
+        return 0
+
     selected = select_turns(turns, args)
     if not selected:
         print(f"turn-timing: no matching turn in {path}", file=sys.stderr)
         return 1
 
-    print(f"log: {path}")
-    print()
-    for offset, turn in enumerate(selected):
+    for turn in selected:
         index = turns.index(turn) + 1
         print_turn(index, len(turns), turn, args.calls, args.full)
     return 0

@@ -66,7 +66,7 @@ class ReportTests(unittest.TestCase):
         return code, output.getvalue()
 
     def test_reports_wall_tool_and_categories(self):
-        code, output = self.run_report(["--file", self.handle.name])
+        code, output = self.run_report(["--file", self.handle.name, "--turns", "1"])
         self.assertEqual(code, 0)
         self.assertIn("wall 12.0s", output)
         self.assertIn("first token 0.90s", output)
@@ -75,9 +75,16 @@ class ReportTests(unittest.TestCase):
         self.assertIn("distribution", output)
         self.assertIn("timeline", output)
 
+    def test_default_output_is_session_summary(self):
+        code, output = self.run_report(["--file", self.handle.name])
+        self.assertEqual(code, 0)
+        self.assertIn("session: 1 turns", output)
+        self.assertIn("by category", output)
+        self.assertIn("by command", output)
+
     def test_truncates_long_commands_unless_full(self):
-        _, truncated = self.run_report(["--file", self.handle.name])
-        _, full = self.run_report(["--file", self.handle.name, "--full"])
+        _, truncated = self.run_report(["--file", self.handle.name, "--turns", "1"])
+        _, full = self.run_report(["--file", self.handle.name, "--turns", "1", "--full"])
         self.assertIn("-- --nocapture", full)
         self.assertNotIn("-- --nocapture", truncated)
         self.assertIn("…", truncated)
@@ -122,7 +129,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(report.pct(5, None), "-")
 
     def test_shows_time_share_lines(self):
-        _, output = self.run_report(["--file", self.handle.name])
+        _, output = self.run_report(["--file", self.handle.name, "--turns", "1"])
         self.assertIn("time share of", output)
         self.assertIn("wall%", output)
         self.assertIn("tool%", output)
