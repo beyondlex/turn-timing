@@ -485,6 +485,7 @@ def summarize_session(turns, now=None):
     total_wall = 0.0
     total_tool = 0.0
     reasoning = 0.0
+    answer = 0.0
     tokens = 0.0
     model_measured = 0.0
 
@@ -500,6 +501,7 @@ def summarize_session(turns, now=None):
         total_wall += wall or 0.0
         total_tool += tool_union_seconds(turn)
         reasoning += turn.get("reasoning_seconds") or 0.0
+        answer += turn.get("answer_seconds") or 0.0
         speed = token_speed(turn)
         if speed:
             tokens += speed["output_tokens"]
@@ -545,6 +547,7 @@ def summarize_session(turns, now=None):
         "tool_seconds": total_tool,
         "model_seconds": model_seconds,
         "reasoning_seconds": reasoning,
+        "answer_seconds": answer,
         "wall_seconds": total_wall,
         "token_speed": (
             {

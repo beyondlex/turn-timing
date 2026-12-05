@@ -378,11 +378,11 @@ def render_turn(state, turn):
         )
     )
     reasoning = turn.get("reasoning_seconds") or 0.0
-    if reasoning >= 0.1:
+    answer = turn.get("answer_seconds") or 0.0
+    if reasoning >= 0.1 or answer >= 0.1:
         chips.append(dot())
-        chips.append(
-            text(f"reasoning {fmt(reasoning)}", color="status-mode")
-        )
+        chips.append(text(f"think {fmt(reasoning)}", color="status-mode"))
+        chips.append(text(f"gen {fmt(answer)}", color="status-mode"))
     speed = stats.get("token_speed")
     if speed and speed["tokens_per_second"] > 0:
         chips.append(dot())
@@ -448,9 +448,11 @@ def render_session(state, turns):
         )
     )
     reasoning = stats.get("reasoning_seconds") or 0.0
-    if reasoning >= 0.1:
+    answer = stats.get("answer_seconds") or 0.0
+    if reasoning >= 0.1 or answer >= 0.1:
         chips.append(dot())
-        chips.append(text(f"reasoning {fmt(reasoning)}", color="status-mode"))
+        chips.append(text(f"think {fmt(reasoning)}", color="status-mode"))
+        chips.append(text(f"gen {fmt(answer)}", color="status-mode"))
     speed = stats.get("token_speed")
     if speed and speed["tokens_per_second"] > 0:
         chips.append(dot())

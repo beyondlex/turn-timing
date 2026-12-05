@@ -299,6 +299,7 @@ class SummaryTests(unittest.TestCase):
         self.assertAlmostEqual(stats["tool_seconds"], 7.0)
         self.assertAlmostEqual(stats["wall_seconds"] - stats["tool_seconds"], stats["model_seconds"])
         self.assertAlmostEqual(stats["reasoning_seconds"], 4.0)
+        self.assertAlmostEqual(stats["answer_seconds"], 0.0)
 
 
 class CommandKeyTests(unittest.TestCase):
