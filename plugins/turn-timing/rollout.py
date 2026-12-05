@@ -651,12 +651,6 @@ def summarize_session(turns, now=None):
     for turn in turns:
         calls.extend(turn.get("calls") or [])
         wall = turn_wall_seconds(turn)
-        if (
-            turn.get("status") == "running"
-            and isinstance(turn.get("started_ts"), (int, float))
-            and now is not None
-        ):
-            wall = max(0.0, now - turn["started_ts"])
         total_wall += wall or 0.0
         total_tool += tool_union_seconds(turn)
         total_wait += polling_union_seconds(turn)
@@ -786,9 +780,16 @@ def turn_wall_seconds(turn):
         wall = duration_ms / 1000.0
     if wall is None and turn.get("status") == "running":
         started = turn.get("started_ts")
+        last = turn.get("last_ts")
         if isinstance(started, (int, float)):
             import time as _time
-            return max(0.0, _time.time() - started)
+            now = _time.time()
+            # Subagent rollouts often never write task_complete. Do not let a
+            # finished child keep growing forever: stop at its last event once
+            # the log has gone quiet.
+            if isinstance(last, (int, float)) and now - last > 120:
+                return max(0.0, last - started)
+            return max(0.0, now - started)
     if wall is None:
         measured = turn.get("measured_seconds")
         if isinstance(measured, (int, float)) and measured > 0:

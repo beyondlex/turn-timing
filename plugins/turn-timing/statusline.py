@@ -10,6 +10,7 @@ from rollout import (
     _consume,
     find_rollout,
     parse_turns,
+    read_session_meta,
     subagent_tokens,
     summarize,
     summarize_session,
@@ -358,6 +359,8 @@ def render_turn(state, turn):
     if (
         turn.get("status") == "running"
         and isinstance(turn.get("started_ts"), (int, float))
+        and isinstance(turn.get("last_ts"), (int, float))
+        and time.time() - turn["last_ts"] < 120
     ):
         # A running turn keeps ticking even when no new log line arrives.
         elapsed = max(0.0, time.time() - turn["started_ts"])
@@ -434,8 +437,41 @@ def render(state):
 
     profile = (state.get("config") or {}).get("profile")
     if timing_scope(profile) == "session":
-        return render_session(state, turns)
-    return render_turn(state, turns[-1])
+        tree = render_session(state, turns)
+    else:
+        tree = render_turn(state, turns[-1])
+    return with_parent_marker(tree, path)
+
+
+def with_parent_marker(tree, path):
+    """Append the parent session duration when rendering a subagent thread."""
+    parent = parent_duration(path)
+    if parent is None or not isinstance(tree, dict):
+        return tree
+    tree.setdefault("children", []).append(dot())
+    tree.setdefault("children", []).append(
+        text(f"child of {fmt(parent)}", color="status-metadata")
+    )
+    return tree
+
+
+def parent_duration(path):
+    """Return the wall time of the parent session for a subagent thread."""
+    meta = read_session_meta(path)
+    parent_id = meta.get("parent_thread_id")
+    if not parent_id:
+        return None
+    parent_path = find_rollout(parent_id)
+    if parent_path is None:
+        return None
+    try:
+        parent_turns = load_turns(parent_path)
+    except OSError:
+        return None
+    if not parent_turns:
+        return None
+    stats = summarize_session(parent_turns, now=time.time())
+    return stats.get("wall_seconds")
 
 
 def render_session(state, turns):

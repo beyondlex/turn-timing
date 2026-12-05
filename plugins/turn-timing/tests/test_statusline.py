@@ -2,6 +2,7 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -129,7 +130,7 @@ class TokensTests(unittest.TestCase):
 
 
 class RunningTurnTests(unittest.TestCase):
-    def test_running_turn_elapsed_uses_now(self):
+    def test_stale_running_turn_stops_at_last_event(self):
         state = base_state(["model"])
         started = 1_000_000.0
         turn = {
@@ -140,15 +141,43 @@ class RunningTurnTests(unittest.TestCase):
             "calls": [],
             "reasoning_seconds": 3.0,
         }
-        import time as _time
-
-        before = _time.time() - started
         tree = statusline.render_turn(state, turn)
         text = flatten(tree)
-        after = _time.time() - started
-        minutes = int(before // 60)
-        self.assertIn(f"{minutes}m", text)
-        self.assertGreaterEqual(after, before)
+        # The log has been quiet for far longer than the threshold, so the
+        # elapsed time must stay at the last event instead of growing forever.
+        self.assertIn("5.0s", text)
+
+    def test_recent_running_turn_keeps_ticking(self):
+        import time as _time
+
+        state = base_state(["model"])
+        now = _time.time()
+        turn = {
+            "turn_id": "t1",
+            "status": "running",
+            "started_ts": now - 30,
+            "last_ts": now - 1,
+            "calls": [],
+        }
+        self.assertTrue(statusline.turn_elapsed(turn) >= 29)
+
+    def test_parent_marker_added_for_child_thread(self):
+        state = base_state(["model"])
+        turn = {
+            "turn_id": "t1",
+            "status": "complete",
+            "duration_ms": 5000,
+            "calls": [],
+        }
+        tree = statusline.render_turn(state, turn)
+        with mock.patch.object(statusline, "parent_duration", return_value=125.0):
+            marked = statusline.with_parent_marker(tree, "/tmp/fake.jsonl")
+        self.assertIn("child of 2m05s", flatten(marked))
+
+    def test_no_parent_marker_without_parent(self):
+        tree = statusline.render_turn(base_state(["model"]), {"status": "complete"})
+        plain = statusline.with_parent_marker(tree, "/tmp/fake.jsonl")
+        self.assertNotIn("child of", flatten(plain))
 
 
 if __name__ == "__main__":
