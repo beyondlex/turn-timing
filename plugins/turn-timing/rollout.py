@@ -71,6 +71,15 @@ def tool_label(item):
         server = item.get("server") or "mcp"
         tool = item.get("tool") or "tool"
         return f"MCP({server})", str(tool)
+    if kind == "FileChange":
+        changes = item.get("changes") or {}
+        if isinstance(changes, dict) and changes:
+            paths = list(changes.keys())
+            first = os.path.basename(paths[0])
+            label = first if len(paths) == 1 else f"{first} +{len(paths) - 1}"
+        else:
+            label = "files"
+        return "edit", label
     return None, None
 
 
@@ -300,9 +309,12 @@ def _consume(lines, turns, by_id):
                 if turn is not None:
                     turn["last_ts"] = max(turn.get("last_ts") or 0.0, now)
                     pending = turn.setdefault("pending_calls", {})
-                    if payload.get("type") == "function_call":
+                    if payload.get("type") in ("function_call", "custom_tool_call"):
                         pending[call_id] = (now, tool_name)
-                    elif payload.get("type") == "function_call_output":
+                    elif payload.get("type") in (
+                        "function_call_output",
+                        "custom_tool_call_output",
+                    ):
                         entry = pending.pop(call_id, None)
                         if entry is not None:
                             started, name = entry
@@ -343,6 +355,7 @@ def _consume(lines, turns, by_id):
                 continue
             now = parse_timestamp(record.get("timestamp"))
             turn = by_id.get(payload.get("turn_id")) or current
+            span = 0.0
             if turn is not None and now is not None and cursor is not None:
                 turn["last_ts"] = max(turn.get("last_ts") or 0.0, now)
                 kind = item.get("type")
@@ -353,6 +366,8 @@ def _consume(lines, turns, by_id):
                 elif kind == "AgentMessage":
                     turn["answer_seconds"] += span
                     turn["model_seconds"] += span
+                elif kind in ("FileChange",):
+                    pass
                 elif kind not in ("CommandExecution", "McpToolCall"):
                     turn["model_seconds"] += span
             if now is not None:
@@ -361,6 +376,9 @@ def _consume(lines, turns, by_id):
             if category is None:
                 continue
             seconds = duration_seconds(item.get("duration"))
+            if seconds is None and category == "edit" and now is not None:
+                # FileChange has no duration field; use the elapsed span instead.
+                seconds = span
             if seconds is None:
                 continue
             if turn is None:

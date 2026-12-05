@@ -239,6 +239,33 @@ class ParseTests(unittest.TestCase):
             os.unlink(path)
         self.assertAlmostEqual(turn["answer_seconds"], 1.0)
 
+    def test_file_change_is_counted_as_edit_tool(self):
+        path = write_rollout(
+            [
+                task_started("t1"),
+                item_completed(
+                    "t1",
+                    {
+                        "type": "FileChange",
+                        "changes": {
+                            "/repo/src/lib.rs": {"type": "update", "unified_diff": ""}
+                        },
+                        "status": "completed",
+                    },
+                    timestamp="2026-01-01T00:00:02Z",
+                ),
+            ]
+        )
+        try:
+            turn = parse_turns(path)[0]
+        finally:
+            os.unlink(path)
+        self.assertEqual(len(turn["calls"]), 1)
+        call = turn["calls"][0]
+        self.assertEqual(call["category"], "edit")
+        self.assertEqual(call["label"], "lib.rs")
+        self.assertGreaterEqual(call["seconds"], 0.0)
+
     def test_ignores_malformed_lines(self):
         handle = tempfile.NamedTemporaryFile(
             "w", suffix=".jsonl", delete=False, encoding="utf-8"
