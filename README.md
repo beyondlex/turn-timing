@@ -28,6 +28,19 @@ codex plugin add turn-timing@codex-turn-timing
 Then enable **Custom status line** in `/experimental`, open `/statusline`,
 choose **Turn timing**, and restart the TUI.
 
+## Scope
+
+The statusline shows the current turn by default. To switch to whole-session
+statistics, add this to `$CODEX_HOME/config.toml`:
+
+```toml
+[turn_timing]
+scope = "session"   # "turn" (default) or "session"
+```
+
+Profiles can override it in `<profile>.config.toml` with the same table. The
+`TURN_TIMING_SCOPE` environment variable also works and takes precedence.
+
 ## How it works
 
 The provider is a stdio MCP server (`statusline.py`). Codex polls it roughly

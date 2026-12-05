@@ -14,6 +14,7 @@ from rollout import (
     summarize_session,
     turn_wall_seconds,
 )
+from settings import scope as timing_scope
 
 
 URI = "ui://turn-timing/footer"
@@ -423,7 +424,10 @@ def render(state):
     if not turns:
         return notice(state, "no turns recorded yet")
 
-    return render_session(state, turns)
+    profile = (state.get("config") or {}).get("profile")
+    if timing_scope(profile) == "session":
+        return render_session(state, turns)
+    return render_turn(state, turns[-1])
 
 
 def render_session(state, turns):
