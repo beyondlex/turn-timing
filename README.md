@@ -5,11 +5,18 @@ current turn, updated in the footer without interrupting the running turn.
 
 ## What it shows
 
+- The standard statusline items you selected in `/statusline` (run state, model,
+  cwd, git branch, tokens, context, rate limits, and so on).
 - Turn state (`running` / `done` / `interrupted`) and wall-clock duration.
 - Tool-call count and total tool time.
 - Per-category latency: call count, total, p50, p90, max.
 - The three slowest calls in the turn.
 - A duration histogram (`<0.5s`, `0.5-2s`, `2-10s`, `>10s`).
+
+A custom statusline provider replaces the default one rather than wrapping it,
+so this provider renders the selected standard items itself on the first line.
+Items not present in the snapshot (for example `git-branch` outside a repo) are
+skipped.
 
 ## Install
 
