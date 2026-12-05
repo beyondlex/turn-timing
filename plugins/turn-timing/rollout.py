@@ -220,6 +220,8 @@ def parse_turns(path):
                     "model_seconds": 0.0,
                     "last_ts": parse_timestamp(record.get("timestamp")),
                     "pending_calls": {},
+                    "responses": [],
+                    "tool_intervals": [],
                 }
                 turns.append(turn)
                 if turn["turn_id"]:
@@ -267,10 +269,30 @@ def parse_turns(path):
                         elif payload.get("type") == "function_call_output":
                             started = pending.pop(call_id, None)
                             if started is not None:
+                                ended = max(started, now)
                                 turn["tool_span_seconds"] = (
                                     turn.get("tool_span_seconds") or 0.0
-                                ) + max(0.0, now - started)
+                                ) + (ended - started)
+                                turn.setdefault("tool_intervals", []).append(
+                                    (started, ended)
+                                )
                                 turn["tool_spans"] = turn.get("tool_spans", 0) + 1
+                continue
+
+            if record.get("type") == "token_usage_record":
+                turn = current
+                if turn is not None:
+                    usage = payload.get("usage") or {}
+                    out_tokens = usage.get("output_tokens")
+                    if isinstance(out_tokens, (int, float)):
+                        reasoning_tokens = usage.get("reasoning_output_tokens") or 0
+                        turn["responses"].append(
+                            {
+                                "ts": parse_timestamp(record.get("timestamp")),
+                                "output_tokens": out_tokens,
+                                "reasoning_tokens": reasoning_tokens,
+                            }
+                        )
                 continue
 
             if kind == "item_completed":
@@ -411,12 +433,45 @@ def summarize(turn):
         "tool_seconds": total_tool,
         "tool_seconds_source": "span" if span_tool else "duration",
         "model_seconds": turn.get("model_seconds") or 0.0,
+        "token_speed": token_speed(turn),
         "wall_seconds": turn_wall_seconds(turn),
         "categories": categories,
         "commands": by_command,
         "slowest": slowest,
         "histogram": histogram,
         "histogram_edges": edges,
+    }
+
+
+def token_speed(turn):
+    """Estimate output tokens per second over the turn's model time.
+
+    Each usage record marks the end of one model response. The time that
+    response took is the gap since the previous response ended, which includes
+    thinking and generation but excludes tool waits.
+    """
+    responses = turn.get("responses") or []
+    if not responses:
+        return None
+    ordered = [r for r in responses if isinstance(r.get("ts"), (int, float))]
+    if len(ordered) < 1:
+        return None
+    total_output = sum(response.get("output_tokens") or 0 for response in ordered)
+    wall = turn_wall_seconds(turn)
+    tool = turn.get("tool_span_seconds") or 0.0
+    if wall is not None:
+        elapsed = max(0.0, wall - tool)
+    else:
+        elapsed = sum(
+            max(0.0, ordered[index]["ts"] - ordered[index - 1]["ts"])
+            for index in range(1, len(ordered))
+        )
+    if elapsed <= 0 or total_output <= 0:
+        return None
+    return {
+        "tokens_per_second": total_output / elapsed,
+        "output_tokens": total_output,
+        "seconds": elapsed,
     }
 
 
@@ -442,6 +497,4 @@ def turn_wall_seconds(turn):
             wall = max(0.0, _time.time() - started_at)
     if wall is None:
         return None
-    # A turn cannot be shorter than the time spent waiting on its tools.
-    span = turn.get("tool_span_seconds") or 0.0
-    return max(wall, span)
+    return max(0.0, wall)

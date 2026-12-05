@@ -108,6 +108,13 @@ def print_turn(index, total, turn, show_calls, full):
             f"  reasoning ~{fmt(reasoning)}  |  answer ~{fmt(answer)}"
             "  (estimated from log timestamps)"
         )
+    speed = stats.get("token_speed")
+    if speed:
+        print(
+            f"  token speed ~{speed['tokens_per_second']:.0f} tok/s"
+            f"  ({int(speed['output_tokens'])} output tokens"
+            f" over {fmt(speed['seconds'])} model time)"
+        )
 
     if elapsed:
         accounted = model + stats["tool_seconds"]

@@ -321,6 +321,15 @@ def render_turn(state, turn):
         chips.append(
             text(f"reasoning {fmt(reasoning)}", color="status-mode")
         )
+    speed = stats.get("token_speed")
+    if speed and speed["tokens_per_second"] > 0:
+        chips.append(dot())
+        chips.append(
+            text(
+                f"{speed['tokens_per_second']:.0f} tok/s",
+                color="status-usage",
+            )
+        )
 
     for entry in stats["categories"][:MAX_CATEGORIES]:
         chips.append(dot())
