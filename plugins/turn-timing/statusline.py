@@ -8,6 +8,7 @@ import time
 
 from rollout import (
     _consume,
+    best_speed,
     find_rollout,
     parse_turns,
     read_session_meta,
@@ -395,13 +396,11 @@ def render_turn(state, turn):
     if parts.get("other", 0) >= 0.1:
         chips.append(text(f"other {fmt(parts['other'])}", color="status-metadata"))
     speed = stats.get("token_speed")
-    if speed and speed["tokens_per_second"] > 0:
+    value, _ = best_speed(speed)
+    if value:
         chips.append(dot())
         chips.append(
-            text(
-                f"{speed['tokens_per_second']:.0f} tok/s",
-                color="status-usage",
-            )
+            text(f"{value:.0f} tok/s", color="status-usage")
         )
 
     for entry in stats["categories"][:MAX_CATEGORIES]:
@@ -517,11 +516,10 @@ def render_session(state, turns):
     if parts.get("other", 0) >= 0.1:
         chips.append(text(f"other {fmt(parts['other'])}", color="status-metadata"))
     speed = stats.get("token_speed")
-    if speed and speed["tokens_per_second"] > 0:
+    value, _ = best_speed(speed)
+    if value:
         chips.append(dot())
-        chips.append(
-            text(f"{speed['tokens_per_second']:.0f} tok/s", color="status-usage")
-        )
+        chips.append(text(f"{value:.0f} tok/s", color="status-usage"))
         if sub_count:
             chips.append(
                 text(f"(+{sub_count} subagents)", color="status-metadata")

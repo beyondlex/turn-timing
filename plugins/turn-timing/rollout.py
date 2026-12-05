@@ -403,11 +403,24 @@ def _consume(lines, turns, by_id):
                 out_tokens = usage.get("output_tokens")
                 if isinstance(out_tokens, (int, float)):
                     reasoning_tokens = usage.get("reasoning_output_tokens") or 0
+                    ts = parse_timestamp(record.get("timestamp"))
+                    reason_ts = turn.get("last_reasoning_ts")
+                    decode_seconds = None
+                    if isinstance(ts, (int, float)) and isinstance(
+                        reason_ts, (int, float)
+                    ):
+                        gap = ts - reason_ts
+                        if 0 < gap <= 2.0:
+                            decode_seconds = gap
                     turn["responses"].append(
                         {
-                            "ts": parse_timestamp(record.get("timestamp")),
+                            "ts": ts,
                             "output_tokens": out_tokens,
                             "reasoning_tokens": reasoning_tokens,
+                            "decode_seconds": decode_seconds,
+                            "decode_tokens": max(
+                                0, out_tokens - reasoning_tokens
+                            ),
                         }
                     )
             continue
@@ -424,6 +437,7 @@ def _consume(lines, turns, by_id):
                 kind = item.get("type")
                 span = max(0.0, now - cursor)
                 if kind == "Reasoning":
+                    turn["last_reasoning_ts"] = now
                     turn["reasoning_seconds"] += span
                     turn["model_seconds"] += span
                 elif kind == "AgentMessage":
@@ -647,6 +661,8 @@ def summarize_session(turns, now=None):
     answer = 0.0
     tokens = 0.0
     model_measured = 0.0
+    decode_tokens = 0.0
+    decode_seconds = 0.0
 
     for turn in turns:
         calls.extend(turn.get("calls") or [])
@@ -660,6 +676,8 @@ def summarize_session(turns, now=None):
         if speed:
             tokens += speed["output_tokens"]
             model_measured += speed["seconds"]
+            decode_tokens += speed.get("decode_tokens") or 0
+            decode_seconds += speed.get("decode_seconds") or 0
 
     model_seconds = max(0.0, total_wall - total_tool) if total_tool else 0.0
     duration_total = sum(call["seconds"] for call in calls)
@@ -710,6 +728,11 @@ def summarize_session(turns, now=None):
         "token_speed": (
             {
                 "tokens_per_second": tokens / model_measured,
+                "decode_tokens_per_second": (
+                    decode_tokens / decode_seconds if decode_seconds > 0 else None
+                ),
+                "decode_tokens": decode_tokens,
+                "decode_seconds": decode_seconds,
                 "output_tokens": tokens,
                 "seconds": model_measured,
             }
@@ -740,11 +763,13 @@ def tool_union_seconds(turn):
 
 
 def token_speed(turn, extra_tokens=0):
-    """Estimate output tokens per second over the turn's model time.
+    """Estimate output tokens per second over actual model activity.
 
-    Each usage record marks the end of one model response. The time that
-    response took is the gap since the previous response ended, which includes
-    thinking and generation but excludes tool waits.
+    Each usage record marks the end of one model response. A response's window
+    starts when the previous response ended (or when the turn started) and ends
+    when this response's usage is recorded. Tool waits inside that window are
+    subtracted, so the denominator is time the model was producing, not queues
+    or scheduling gaps.
     """
     responses = turn.get("responses") or []
     if not responses:
@@ -754,22 +779,58 @@ def token_speed(turn, extra_tokens=0):
         return None
     total_output = sum(response.get("output_tokens") or 0 for response in ordered)
     total_output += extra_tokens or 0
-    wall = turn_wall_seconds(turn)
-    tool = tool_union_seconds(turn)
-    if wall is not None:
-        elapsed = max(0.0, wall - tool)
-    else:
-        elapsed = sum(
-            max(0.0, ordered[index]["ts"] - ordered[index - 1]["ts"])
-            for index in range(1, len(ordered))
-        )
+    tool_intervals = turn.get("tool_intervals") or []
+    polling = turn.get("polling_intervals") or []
+    busy = tool_intervals + polling
+    elapsed = 0.0
+    previous = turn.get("started_ts")
+    for response in ordered:
+        end = response["ts"]
+        start = previous if isinstance(previous, (int, float)) else end
+        window = max(0.0, end - start)
+        if busy and window > 0:
+            window -= sum(
+                max(0.0, min(end, finish) - max(start, begin))
+                for begin, finish in busy
+            )
+        elapsed += max(0.0, window)
+        previous = end
     if elapsed <= 0 or total_output <= 0:
         return None
+    decode_tokens = sum(
+        (response.get("decode_tokens") or 0)
+        for response in ordered
+        if response.get("decode_seconds")
+    )
+    decode_seconds = sum(
+        response["decode_seconds"]
+        for response in ordered
+        if response.get("decode_seconds")
+    )
+    decode_speed = (
+        decode_tokens / decode_seconds if decode_seconds > 0 else None
+    )
     return {
         "tokens_per_second": total_output / elapsed,
+        "decode_tokens_per_second": decode_speed,
+        "decode_tokens": decode_tokens,
+        "decode_seconds": decode_seconds,
         "output_tokens": total_output,
         "seconds": elapsed,
     }
+
+
+def best_speed(speed):
+    """Return the most accurate speed available: decode first, then average."""
+    if not speed:
+        return None, None
+    decode = speed.get("decode_tokens_per_second")
+    if decode and decode > 0:
+        return decode, "decode"
+    average = speed.get("tokens_per_second")
+    if average and average > 0:
+        return average, "avg"
+    return None, None
 
 
 def turn_wall_seconds(turn):

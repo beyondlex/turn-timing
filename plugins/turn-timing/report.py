@@ -5,6 +5,7 @@ import os
 import sys
 
 from rollout import (
+    best_speed,
     codex_home,
     find_rollout,
     latest_rollout,
@@ -123,11 +124,11 @@ def print_turn(index, total, turn, show_calls, full):
 
     parts = stats.get("breakdown") or {}
     speed = stats.get("token_speed")
-    if speed:
+    value, kind = best_speed(speed)
+    if value:
+        label = "decode" if kind == "decode" else "average"
         print(
-            f"  token speed ~{speed['tokens_per_second']:.0f} tok/s"
-            f"  ({int(speed['output_tokens'])} output tokens"
-            f" over {fmt(speed['seconds'])} model time)"
+            f"  token speed ~{value:.0f} tok/s ({label})"
         )
 
     if parts:
@@ -305,7 +306,8 @@ def print_session_summary(turns, full):
     for index, item in enumerate(summaries, start=1):
         turn = item["turn"]
         speed = item["stats"].get("token_speed")
-        speed_text = f"{speed['tokens_per_second']:.0f}" if speed else "-"
+        value, _ = best_speed(speed)
+        speed_text = f"{value:.0f}" if value else "-"
         print(
             f"  {index:>3}  {str(turn.get('turn_id', '?'))[:8]:<10}"
             f"{str(turn.get('status', '?')):<12}"

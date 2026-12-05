@@ -380,19 +380,41 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(by_name["git status"]["count"], 1)
         self.assertNotIn("MCP(x)", by_name)
 
-    def test_token_speed_uses_model_time(self):
+    def test_token_speed_uses_response_windows(self):
         turn = {
             "started_ts": 100.0,
             "duration_ms": 20000,
-            "tool_span_seconds": 5.0,
             "responses": [
+                {"ts": 105.0, "output_tokens": 1000},
                 {"ts": 110.0, "output_tokens": 1000},
-                {"ts": 120.0, "output_tokens": 1000},
             ],
         }
         stats = summarize(turn)
-        # wall 20s - 5s tools = 15s model time, 2000 tokens -> ~133 tok/s
-        self.assertAlmostEqual(stats["token_speed"]["tokens_per_second"], 2000 / 15.0)
+        # Windows are 100→105 and 105→110, so 10s total for 2000 tokens.
+        self.assertAlmostEqual(stats["token_speed"]["tokens_per_second"], 200.0)
+
+    def test_decode_speed_prefers_fast_windows(self):
+        turn = {
+            "started_ts": 100.0,
+            "responses": [
+                {
+                    "ts": 130.0,
+                    "output_tokens": 500,
+                    "reasoning_tokens": 100,
+                    "decode_seconds": 1.0,
+                    "decode_tokens": 400,
+                },
+                {
+                    "ts": 160.0,
+                    "output_tokens": 500,
+                    "reasoning_tokens": 100,
+                    "decode_seconds": 1.0,
+                    "decode_tokens": 400,
+                },
+            ],
+        }
+        speed = summarize(turn)["token_speed"]
+        self.assertAlmostEqual(speed["decode_tokens_per_second"], 400.0)
 
     def test_token_speed_none_without_usage(self):
         stats = summarize({"calls": []})
