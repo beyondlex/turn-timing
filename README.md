@@ -14,7 +14,7 @@ current turn, updated in the footer without interrupting the running turn.
 ## Install
 
 ```sh
-codex plugin marketplace add <owner>/turn-timing
+codex plugin marketplace add beyondlex/turn-timing
 codex plugin add turn-timing@codex-turn-timing
 ```
 
