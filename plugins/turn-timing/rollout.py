@@ -42,6 +42,69 @@ def latest_rollout():
     return newest
 
 
+def read_session_meta(path):
+    """Return the session_meta payload for a rollout, or {}."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except (json.JSONDecodeError, ValueError):
+                    continue
+                if record.get("type") == "session_meta":
+                    payload = record.get("payload")
+                    return payload if isinstance(payload, dict) else {}
+    except OSError:
+        return {}
+    return {}
+
+
+def find_subagent_rollouts(parent_thread_id):
+    """Return rollout paths whose session_meta points at parent_thread_id."""
+    sessions = codex_home() / "sessions"
+    if not (parent_thread_id and sessions.is_dir()):
+        return []
+    matches = []
+    for path in sessions.rglob("rollout-*.jsonl"):
+        meta = read_session_meta(path)
+        if meta.get("parent_thread_id") == parent_thread_id:
+            matches.append(path)
+    return sorted(matches)
+
+
+def subagent_tokens(parent_thread_id):
+    """Sum output tokens produced by subagent rollouts of a parent thread."""
+    total = 0
+    count = 0
+    for path in find_subagent_rollouts(parent_thread_id):
+        produced = 0
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        record = json.loads(line)
+                    except (json.JSONDecodeError, ValueError):
+                        continue
+                    if record.get("type") != "token_usage_record":
+                        continue
+                    payload = record.get("payload") or {}
+                    usage = payload.get("usage") or {}
+                    value = usage.get("output_tokens")
+                    if isinstance(value, (int, float)):
+                        produced += value
+        except OSError:
+            continue
+        total += produced
+        count += 1
+    return count, total
+
+
 def duration_seconds(value):
     """Convert a {secs, nanos} duration into seconds."""
     if isinstance(value, dict):
@@ -682,7 +745,7 @@ def tool_union_seconds(turn):
     return max(0.0, total)
 
 
-def token_speed(turn):
+def token_speed(turn, extra_tokens=0):
     """Estimate output tokens per second over the turn's model time.
 
     Each usage record marks the end of one model response. The time that
@@ -696,6 +759,7 @@ def token_speed(turn):
     if len(ordered) < 1:
         return None
     total_output = sum(response.get("output_tokens") or 0 for response in ordered)
+    total_output += extra_tokens or 0
     wall = turn_wall_seconds(turn)
     tool = tool_union_seconds(turn)
     if wall is not None:

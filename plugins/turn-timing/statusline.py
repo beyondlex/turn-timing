@@ -10,8 +10,10 @@ from rollout import (
     _consume,
     find_rollout,
     parse_turns,
+    subagent_tokens,
     summarize,
     summarize_session,
+    token_speed,
     turn_wall_seconds,
 )
 from settings import scope as timing_scope
@@ -439,6 +441,19 @@ def render(state):
 def render_session(state, turns):
     """Render whole-session statistics in the footer."""
     stats = summarize_session(turns, now=time.time())
+    thread_id = (state.get("thread") or {}).get("id")
+    sub_count, sub_tokens = subagent_tokens(thread_id) if thread_id else (0, 0)
+    if sub_count and sub_tokens:
+        last = turns[-1]
+        merged = token_speed(last, extra_tokens=sub_tokens)
+        base = stats.get("token_speed")
+        if merged and base:
+            stats["token_speed"] = {
+                "tokens_per_second": merged["output_tokens"]
+                / max(merged["seconds"], 1e-6),
+                "output_tokens": merged["output_tokens"],
+                "seconds": merged["seconds"],
+            }
 
     chips = standard_chips(state)
     if chips:
@@ -471,6 +486,10 @@ def render_session(state, turns):
         chips.append(
             text(f"{speed['tokens_per_second']:.0f} tok/s", color="status-usage")
         )
+        if sub_count:
+            chips.append(
+                text(f"(+{sub_count} subagents)", color="status-metadata")
+            )
 
     for entry in stats["categories"][:MAX_CATEGORIES]:
         chips.append(dot())
