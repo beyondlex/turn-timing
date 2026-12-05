@@ -89,6 +89,18 @@ class ReportTests(unittest.TestCase):
     def test_sparkline_handles_empty(self):
         self.assertEqual(report.sparkline([]), "")
 
+    def test_pct(self):
+        self.assertEqual(report.pct(30, 120), "25%")
+        self.assertEqual(report.pct(0, 120), "0%")
+        self.assertEqual(report.pct(5, 0), "-")
+        self.assertEqual(report.pct(5, None), "-")
+
+    def test_shows_time_share_lines(self):
+        _, output = self.run_report(["--file", self.handle.name])
+        self.assertIn("time share of", output)
+        self.assertIn("wall%", output)
+        self.assertIn("tool%", output)
+
 
 class LatestRolloutTests(unittest.TestCase):
     def test_latest_rollout_is_a_path_or_none(self):

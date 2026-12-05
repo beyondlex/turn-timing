@@ -78,6 +78,13 @@ def bar(seconds, peak, width=24):
     return "█" * max(1, round(seconds / peak * width))
 
 
+def pct(part, whole):
+    """Return part/whole as a percentage string, or '-' when undefined."""
+    if not whole or whole <= 0:
+        return "-"
+    return f"{part / whole * 100:.0f}%"
+
+
 def print_turn(index, total, turn, show_calls, full):
     stats = summarize(turn)
     calls = turn.get("calls") or []
@@ -102,11 +109,15 @@ def print_turn(index, total, turn, show_calls, full):
             "  (estimated from log timestamps)"
         )
 
-    if elapsed and stats["tool_seconds"]:
-        share = stats["tool_seconds"] / elapsed * 100
-        print(f"  tool share of wall time: {share:.1f}%")
-    if elapsed and (reasoning or answer):
+    if elapsed:
         accounted = reasoning + answer + stats["tool_seconds"]
+        print(
+            f"  time share of {fmt(elapsed)} wall:"
+            f"  tools {pct(stats['tool_seconds'], elapsed)}"
+            f"  |  reasoning {pct(reasoning, elapsed)}"
+            f"  |  answer {pct(answer, elapsed)}"
+            f"  |  other {pct(max(0.0, elapsed - accounted), elapsed)}"
+        )
         print(f"  accounted: ~{fmt(accounted)} of {fmt(elapsed)} wall")
     print()
 
@@ -115,12 +126,17 @@ def print_turn(index, total, turn, show_calls, full):
         print()
         return
 
-    print(f"  {'category':<22}{'calls':>6}{'total':>9}{'p50':>8}{'p90':>8}{'max':>8}")
+    print(
+        f"  {'category':<22}{'calls':>6}{'total':>9}{'wall%':>7}{'tool%':>7}"
+        f"{'p50':>8}{'p90':>8}{'max':>8}"
+    )
     for entry in stats["categories"]:
         print(
             f"  {entry['category']:<22}"
             f"{entry['count']:>6}"
             f"{fmt(entry['total']):>9}"
+            f"{pct(entry['total'], elapsed):>7}"
+            f"{pct(entry['total'], stats['tool_seconds']):>7}"
             f"{fmt(entry['p50']):>8}"
             f"{fmt(entry['p90']):>8}"
             f"{fmt(entry['max']):>8}"
@@ -128,12 +144,17 @@ def print_turn(index, total, turn, show_calls, full):
     print()
 
     if stats["commands"]:
-        print(f"  {'command':<28}{'calls':>6}{'total':>9}{'p50':>8}{'p90':>8}{'max':>8}")
+        print(
+            f"  {'command':<28}{'calls':>6}{'total':>9}{'wall%':>7}{'tool%':>7}"
+            f"{'p50':>8}{'p90':>8}{'max':>8}"
+        )
         for entry in stats["commands"]:
             print(
                 f"  {shorten(entry['command'], 27, enabled=not full):<28}"
                 f"{entry['count']:>6}"
                 f"{fmt(entry['total']):>9}"
+                f"{pct(entry['total'], elapsed):>7}"
+                f"{pct(entry['total'], stats['tool_seconds']):>7}"
                 f"{fmt(entry['p50']):>8}"
                 f"{fmt(entry['p90']):>8}"
                 f"{fmt(entry['max']):>8}"

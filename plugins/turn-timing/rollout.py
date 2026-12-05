@@ -166,6 +166,13 @@ def _unwrap(tokens):
         if first == "cd":
             tokens = tokens[2:]
             continue
+        if first == "for" and len(tokens) >= 4 and "in" in tokens:
+            try:
+                do_index = tokens.index("do")
+            except ValueError:
+                return []
+            tokens = tokens[do_index + 1:]
+            continue
         if first in _SKIP_WORDS:
             tokens = tokens[1:]
             continue
