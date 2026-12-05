@@ -111,10 +111,13 @@ class StandardItemTests(unittest.TestCase):
         text = flatten(tree)
         # Standard item and timing share one row.
         self.assertIn("TestModel", text)
-        self.assertIn("done", text)
-        self.assertIn("tools", text)
-        self.assertIn("MCP(rust_analyzer)", text)
-        self.assertIn("slowest", text)
+        self.assertIn("2m00s", text)
+        self.assertIn("tools 4.6s 3×", text)
+        self.assertIn("MCP(rust_analyzer) 1.5s 1×", text)
+        self.assertIn("shell 3.1s 2×", text)
+        self.assertNotIn("slowest", text)
+        self.assertNotIn("running", text)
+        self.assertNotIn("done", text)
 
 
 class TokensTests(unittest.TestCase):

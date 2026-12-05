@@ -308,49 +308,28 @@ def notice(state, message):
 def render_turn(state, turn):
     stats = summarize(turn)
     elapsed = turn_elapsed(turn)
-    status = turn.get("status")
-
-    state_label = {
-        "running": "running",
-        "complete": "done",
-        "interrupted": "interrupted",
-    }.get(status, status or "unknown")
-    state_color = {
-        "running": "status-progress",
-        "complete": "status-state",
-        "interrupted": "warning",
-    }.get(status, "status-metadata")
 
     chips = standard_chips(state)
     if chips:
         chips.append(dot())
 
-    chips.extend([
-        text(state_label, color=state_color, weight="bold"),
-        text("turn", color="status-metadata"),
-    ])
     if elapsed is not None:
-        chips.append(text(fmt(elapsed), color="status-metadata"))
-    chips.append(text(f"{stats['call_count']} calls", color="status-metadata"))
-    chips.append(text(f"tools {fmt(stats['tool_seconds'])}", color="status-usage"))
+        chips.append(text(fmt(elapsed), color="status-state", weight="bold"))
+    chips.append(
+        text(
+            f"tools {fmt(stats['tool_seconds'])} {stats['call_count']}×",
+            color="status-usage",
+        )
+    )
 
     for entry in stats["categories"][:MAX_CATEGORIES]:
         chips.append(dot())
         chips.append(text(entry["category"], color="status-metadata"))
-        chips.append(text(f"{fmt(entry['total'])}", color="status-usage"))
         chips.append(
-            text(f"{entry['count']}× p50 {fmt(entry['p50'])}", color="status-metadata")
-        )
-        chips.append(
-            text(f"p90 {fmt(entry['p90'])} max {fmt(entry['max'])}", color="status-metadata")
-        )
-
-    if stats["slowest"]:
-        chips.append(dot())
-        chips.append(text("slowest", color="status-metadata"))
-        call = stats["slowest"][0]
-        chips.append(
-            text(f"{fmt(call['seconds'])} {shorten(call['label'], 36)}", color="status-metadata")
+            text(
+                f"{fmt(entry['total'])} {entry['count']}×",
+                color="status-usage",
+            )
         )
 
     return row(chips, gap=1)
