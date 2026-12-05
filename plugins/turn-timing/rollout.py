@@ -182,157 +182,182 @@ def _unwrap(tokens):
     return []
 
 
-def parse_turns(path):
-    """Return the turns in a rollout file, oldest first."""
+def parse_turns(path, limit_bytes=None):
+    """Return the turns in a rollout file, oldest first.
+
+    When ``limit_bytes`` is set, only the first ``limit_bytes`` bytes are read.
+    The line reader returns partial trailing lines only up to the limit, so a
+    cached prefix can be reused without re-reading the whole file.
+    """
     turns = []
-    by_id = {}
+    if limit_bytes is None:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            return _consume(handle, [], {})
+    with open(path, "rb") as handle:
+        data = handle.read(limit_bytes)
+    text = data.decode("utf-8", "replace")
+    lines = text.splitlines()
+    return _consume(lines, [], {})
+
+
+def _consume(lines, turns, by_id):
+    """Consume rollout lines, appending to the given turn state."""
+    if not by_id:
+        for turn in turns:
+            if turn.get("turn_id"):
+                by_id[turn["turn_id"]] = turn
     current = None
     cursor = None
+    if turns:
+        current = turns[-1]
+        if current.get("status") != "running":
+            current = None
+        if current is not None:
+            cursor = current.get("last_ts")
 
-    with open(path, "r", encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except (json.JSONDecodeError, ValueError):
-                continue
-            if not isinstance(record, dict):
-                continue
-            payload = record.get("payload")
-            if not isinstance(payload, dict):
-                continue
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if not isinstance(record, dict):
+            continue
+        payload = record.get("payload")
+        if not isinstance(payload, dict):
+            continue
 
-            kind = payload.get("type")
-            if kind == "task_started":
-                turn = {
-                    "turn_id": payload.get("turn_id"),
-                    "started_at": payload.get("started_at"),
-                    "started_ts": parse_timestamp(record.get("timestamp")),
-                    "completed_at": None,
-                    "duration_ms": None,
-                    "time_to_first_token_ms": None,
-                    "status": "running",
-                    "calls": [],
-                    "reasoning_seconds": 0.0,
-                    "answer_seconds": 0.0,
-                    "model_seconds": 0.0,
-                    "last_ts": parse_timestamp(record.get("timestamp")),
-                    "pending_calls": {},
-                    "responses": [],
-                    "tool_intervals": [],
-                }
-                turns.append(turn)
-                if turn["turn_id"]:
-                    by_id[turn["turn_id"]] = turn
-                current = turn
-                cursor = parse_timestamp(record.get("timestamp"))
-                continue
+        kind = payload.get("type")
+        if kind == "task_started":
+            turn = {
+                "turn_id": payload.get("turn_id"),
+                "started_at": payload.get("started_at"),
+                "started_ts": parse_timestamp(record.get("timestamp")),
+                "completed_at": None,
+                "duration_ms": None,
+                "time_to_first_token_ms": None,
+                "status": "running",
+                "calls": [],
+                "reasoning_seconds": 0.0,
+                "answer_seconds": 0.0,
+                "model_seconds": 0.0,
+                "last_ts": parse_timestamp(record.get("timestamp")),
+                "pending_calls": {},
+                "responses": [],
+                "tool_intervals": [],
+            }
+            turns.append(turn)
+            if turn["turn_id"]:
+                by_id[turn["turn_id"]] = turn
+            current = turn
+            cursor = parse_timestamp(record.get("timestamp"))
+            continue
 
-            if kind in ("task_complete", "turn_aborted"):
-                turn = by_id.get(payload.get("turn_id")) or current
-                if turn is None:
-                    continue
-                now = parse_timestamp(record.get("timestamp"))
-                if now is not None:
-                    turn["last_ts"] = now
-                    if turn["started_ts"] is not None:
-                        turn["measured_seconds"] = max(
-                            turn.get("measured_seconds") or 0.0, now - turn["started_ts"]
-                        )
-                turn["completed_at"] = payload.get("completed_at")
-                turn["duration_ms"] = payload.get("duration_ms")
-                turn["time_to_first_token_ms"] = payload.get("time_to_first_token_ms")
-                turn["status"] = (
-                    "interrupted"
-                    if kind == "turn_aborted"
-                    else "complete"
-                )
-                if current is turn:
-                    current = None
-                    cursor = None
+        if kind in ("task_complete", "turn_aborted"):
+            turn = by_id.get(payload.get("turn_id")) or current
+            if turn is None:
                 continue
+            now = parse_timestamp(record.get("timestamp"))
+            if now is not None:
+                turn["last_ts"] = now
+                if turn["started_ts"] is not None:
+                    turn["measured_seconds"] = max(
+                        turn.get("measured_seconds") or 0.0, now - turn["started_ts"]
+                    )
+            turn["completed_at"] = payload.get("completed_at")
+            turn["duration_ms"] = payload.get("duration_ms")
+            turn["time_to_first_token_ms"] = payload.get("time_to_first_token_ms")
+            turn["status"] = (
+                "interrupted"
+                if kind == "turn_aborted"
+                else "complete"
+            )
+            if current is turn:
+                current = None
+                cursor = None
+            continue
 
-            # Track tool start/end timestamps so the wait is measured from the
-            # timeline, not from the unreliable per-call duration field.
-            if record.get("type") == "response_item":
-                now = parse_timestamp(record.get("timestamp"))
-                call_id = payload.get("call_id")
-                if now is not None and call_id:
-                    turn = current
-                    if turn is not None:
-                        turn["last_ts"] = max(turn.get("last_ts") or 0.0, now)
-                        pending = turn.setdefault("pending_calls", {})
-                        if payload.get("type") == "function_call":
-                            pending[call_id] = now
-                        elif payload.get("type") == "function_call_output":
-                            started = pending.pop(call_id, None)
-                            if started is not None:
-                                ended = max(started, now)
-                                turn["tool_span_seconds"] = (
-                                    turn.get("tool_span_seconds") or 0.0
-                                ) + (ended - started)
-                                turn.setdefault("tool_intervals", []).append(
-                                    (started, ended)
-                                )
-                                turn["tool_spans"] = turn.get("tool_spans", 0) + 1
-                continue
-
-            if record.get("type") == "token_usage_record":
+        # Track tool start/end timestamps so the wait is measured from the
+        # timeline, not from the unreliable per-call duration field.
+        if record.get("type") == "response_item":
+            now = parse_timestamp(record.get("timestamp"))
+            call_id = payload.get("call_id")
+            if now is not None and call_id:
                 turn = current
                 if turn is not None:
-                    usage = payload.get("usage") or {}
-                    out_tokens = usage.get("output_tokens")
-                    if isinstance(out_tokens, (int, float)):
-                        reasoning_tokens = usage.get("reasoning_output_tokens") or 0
-                        turn["responses"].append(
-                            {
-                                "ts": parse_timestamp(record.get("timestamp")),
-                                "output_tokens": out_tokens,
-                                "reasoning_tokens": reasoning_tokens,
-                            }
-                        )
-                continue
-
-            if kind == "item_completed":
-                item = payload.get("item")
-                if not isinstance(item, dict):
-                    continue
-                now = parse_timestamp(record.get("timestamp"))
-                turn = by_id.get(payload.get("turn_id")) or current
-                if turn is not None and now is not None and cursor is not None:
                     turn["last_ts"] = max(turn.get("last_ts") or 0.0, now)
-                    kind = item.get("type")
-                    span = max(0.0, now - cursor)
-                    if kind == "Reasoning":
-                        turn["reasoning_seconds"] += span
-                        turn["model_seconds"] += span
-                    elif kind == "AgentMessage":
-                        turn["answer_seconds"] += span
-                        turn["model_seconds"] += span
-                    elif kind not in ("CommandExecution", "McpToolCall"):
-                        turn["model_seconds"] += span
-                if now is not None:
-                    cursor = now
-                category, label = tool_label(item)
-                if category is None:
-                    continue
-                seconds = duration_seconds(item.get("duration"))
-                if seconds is None:
-                    continue
-                if turn is None:
-                    continue
-                turn["calls"].append(
-                    {
-                        "category": category,
-                        "label": label,
-                        "command_key": command_key(label) if category == "shell" else None,
-                        "seconds": seconds,
-                        "status": item.get("status"),
-                        "timestamp": record.get("timestamp"),
-                    }
-                )
+                    pending = turn.setdefault("pending_calls", {})
+                    if payload.get("type") == "function_call":
+                        pending[call_id] = now
+                    elif payload.get("type") == "function_call_output":
+                        started = pending.pop(call_id, None)
+                        if started is not None:
+                            ended = max(started, now)
+                            turn["tool_span_seconds"] = (
+                                turn.get("tool_span_seconds") or 0.0
+                            ) + (ended - started)
+                            turn.setdefault("tool_intervals", []).append(
+                                (started, ended)
+                            )
+                            turn["tool_spans"] = turn.get("tool_spans", 0) + 1
+            continue
+
+        if record.get("type") == "token_usage_record":
+            turn = current
+            if turn is not None:
+                usage = payload.get("usage") or {}
+                out_tokens = usage.get("output_tokens")
+                if isinstance(out_tokens, (int, float)):
+                    reasoning_tokens = usage.get("reasoning_output_tokens") or 0
+                    turn["responses"].append(
+                        {
+                            "ts": parse_timestamp(record.get("timestamp")),
+                            "output_tokens": out_tokens,
+                            "reasoning_tokens": reasoning_tokens,
+                        }
+                    )
+            continue
+
+        if kind == "item_completed":
+            item = payload.get("item")
+            if not isinstance(item, dict):
+                continue
+            now = parse_timestamp(record.get("timestamp"))
+            turn = by_id.get(payload.get("turn_id")) or current
+            if turn is not None and now is not None and cursor is not None:
+                turn["last_ts"] = max(turn.get("last_ts") or 0.0, now)
+                kind = item.get("type")
+                span = max(0.0, now - cursor)
+                if kind == "Reasoning":
+                    turn["reasoning_seconds"] += span
+                    turn["model_seconds"] += span
+                elif kind == "AgentMessage":
+                    turn["answer_seconds"] += span
+                    turn["model_seconds"] += span
+                elif kind not in ("CommandExecution", "McpToolCall"):
+                    turn["model_seconds"] += span
+            if now is not None:
+                cursor = now
+            category, label = tool_label(item)
+            if category is None:
+                continue
+            seconds = duration_seconds(item.get("duration"))
+            if seconds is None:
+                continue
+            if turn is None:
+                continue
+            turn["calls"].append(
+                {
+                    "category": category,
+                    "label": label,
+                    "command_key": command_key(label) if category == "shell" else None,
+                    "seconds": seconds,
+                    "status": item.get("status"),
+                    "timestamp": record.get("timestamp"),
+                }
+            )
     return turns
 
 

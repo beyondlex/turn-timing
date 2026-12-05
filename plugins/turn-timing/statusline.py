@@ -6,7 +6,13 @@ import subprocess
 import sys
 import time
 
-from rollout import find_rollout, parse_turns, summarize, turn_wall_seconds
+from rollout import (
+    _consume,
+    find_rollout,
+    parse_turns,
+    summarize,
+    turn_wall_seconds,
+)
 
 
 URI = "ui://turn-timing/footer"
@@ -30,6 +36,49 @@ DEFAULT_ITEMS = [
     "used-tokens",
     "context-used",
 ]
+
+# Cache parsed rollout prefixes so each poll only reads newly appended bytes.
+_CACHE = {}
+
+
+def load_turns(path):
+    """Return turns for a rollout path, reusing a parsed prefix when possible."""
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return parse_turns(path)
+    size = stat.st_size
+    mtime = stat.st_mtime
+    cached = _CACHE.get(path)
+    if (
+        cached
+        and cached.get("ino") == stat.st_ino
+        and cached["size"] <= size
+    ):
+        if cached["size"] == size:
+            return cached["turns"]
+        with open(path, "rb") as handle:
+            handle.seek(cached["size"])
+            chunk = handle.read(size - cached["size"])
+        text = chunk.decode("utf-8", "replace")
+        if not text.endswith("\n"):
+            # Keep the incomplete trailing line for the next poll.
+            cut = text.rfind("\n")
+            if cut == -1:
+                return cached["turns"]
+            text = text[: cut + 1]
+        turns = _consume(text.splitlines(), cached["turns"], {})
+        consumed = cached["size"] + len(text.encode("utf-8"))
+    else:
+        turns = parse_turns(path)
+        consumed = size
+    _CACHE[path] = {
+        "size": consumed,
+        "mtime": mtime,
+        "ino": stat.st_ino,
+        "turns": turns,
+    }
+    return turns
 
 
 def text(value, color=None, weight=None, italic=None):
@@ -355,7 +404,7 @@ def render(state):
         return notice(state, "no rollout log for this thread")
 
     try:
-        turns = parse_turns(path)
+        turns = load_turns(path)
     except OSError as error:
         return notice(state, f"cannot read log ({error.errno})")
 
