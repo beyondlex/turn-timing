@@ -351,6 +351,17 @@ def notice(state, message):
 def render_turn(state, turn):
     stats = summarize(turn)
     elapsed = turn_elapsed(turn)
+    if (
+        turn.get("status") == "running"
+        and isinstance(turn.get("started_ts"), (int, float))
+    ):
+        # A running turn keeps ticking even when no new log line arrives.
+        elapsed = max(0.0, time.time() - turn["started_ts"])
+        if stats.get("wall_seconds") is not None:
+            stats["wall_seconds"] = elapsed
+            stats["model_seconds"] = max(
+                0.0, elapsed - (stats.get("tool_seconds") or 0.0)
+            )
 
     chips = standard_chips(state)
     if chips:

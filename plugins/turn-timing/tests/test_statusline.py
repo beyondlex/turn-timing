@@ -128,5 +128,28 @@ class TokensTests(unittest.TestCase):
         self.assertIsNone(statusline.tokens(None))
 
 
+class RunningTurnTests(unittest.TestCase):
+    def test_running_turn_elapsed_uses_now(self):
+        state = base_state(["model"])
+        started = 1_000_000.0
+        turn = {
+            "turn_id": "t1",
+            "status": "running",
+            "started_ts": started,
+            "last_ts": started + 5.0,
+            "calls": [],
+            "reasoning_seconds": 3.0,
+        }
+        import time as _time
+
+        before = _time.time() - started
+        tree = statusline.render_turn(state, turn)
+        text = flatten(tree)
+        after = _time.time() - started
+        minutes = int(before // 60)
+        self.assertIn(f"{minutes}m", text)
+        self.assertGreaterEqual(after, before)
+
+
 if __name__ == "__main__":
     unittest.main()

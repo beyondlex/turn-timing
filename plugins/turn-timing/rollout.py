@@ -531,6 +531,11 @@ def turn_wall_seconds(turn):
     duration_ms = turn.get("duration_ms")
     if isinstance(duration_ms, (int, float)) and duration_ms > 0:
         wall = duration_ms / 1000.0
+    if wall is None and turn.get("status") == "running":
+        started = turn.get("started_ts")
+        if isinstance(started, (int, float)):
+            import time as _time
+            return max(0.0, _time.time() - started)
     if wall is None:
         measured = turn.get("measured_seconds")
         if isinstance(measured, (int, float)) and measured > 0:
