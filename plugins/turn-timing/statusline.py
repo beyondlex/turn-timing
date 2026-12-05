@@ -272,6 +272,18 @@ def render_standard_line(state):
     return row(children, gap=2) if children else None
 
 
+def standard_chips(state):
+    """Return the selected standard items as a flat list of nodes."""
+    config = state.get("config") or {}
+    items = config.get("statusline_items") or DEFAULT_ITEMS
+    children = []
+    for item_id in items:
+        node = render_standard_item(item_id, state)
+        if node is not None:
+            children.append(node)
+    return children
+
+
 def turn_elapsed(turn):
     """Return wall-clock seconds for a turn, from the log when available."""
     duration_ms = turn.get("duration_ms")
@@ -284,20 +296,13 @@ def turn_elapsed(turn):
 
 
 def notice(state, message):
-    """Render the standard line (if any) followed by a timing notice."""
-    lines = []
-    standard = render_standard_line(state)
-    if standard is not None:
-        lines.append(standard)
-    lines.append(
-        row(
-            [
-                text("timing: ", color="status-metadata"),
-                text(message, color="status-metadata", italic=True),
-            ]
-        )
-    )
-    return col(lines, gap=0)
+    """Render the standard items and a timing notice in one wrapping row."""
+    chips = standard_chips(state)
+    if chips:
+        chips.append(dot())
+    chips.append(text("timing:", color="status-metadata"))
+    chips.append(text(message, color="status-metadata", italic=True))
+    return row(chips, gap=1)
 
 
 def render_turn(state, turn):
@@ -316,15 +321,14 @@ def render_turn(state, turn):
         "interrupted": "warning",
     }.get(status, "status-metadata")
 
-    lines = []
-    standard = render_standard_line(state)
-    if standard is not None:
-        lines.append(standard)
+    chips = standard_chips(state)
+    if chips:
+        chips.append(dot())
 
-    chips = [
+    chips.extend([
         text(state_label, color=state_color, weight="bold"),
         text("turn", color="status-metadata"),
-    ]
+    ])
     if elapsed is not None:
         chips.append(text(fmt(elapsed), color="status-metadata"))
     chips.append(text(f"{stats['call_count']} calls", color="status-metadata"))
@@ -344,14 +348,12 @@ def render_turn(state, turn):
     if stats["slowest"]:
         chips.append(dot())
         chips.append(text("slowest", color="status-metadata"))
-        for call in stats["slowest"]:
-            chips.append(
-                text(f"{fmt(call['seconds'])} {shorten(call['label'], 28)}", color="status-metadata")
-            )
+        call = stats["slowest"][0]
+        chips.append(
+            text(f"{fmt(call['seconds'])} {shorten(call['label'], 36)}", color="status-metadata")
+        )
 
-    lines.append(row(chips, gap=1))
-
-    return col(lines, gap=0)
+    return row(chips, gap=1)
 
 
 def render(state):

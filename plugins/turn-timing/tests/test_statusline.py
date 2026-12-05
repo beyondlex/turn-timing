@@ -89,7 +89,7 @@ class StandardItemTests(unittest.TestCase):
         self.assertIn("working", text)
         self.assertIn("no rollout log", text)
 
-    def test_timing_is_single_wrapping_row(self):
+    def test_timing_is_a_single_wrapping_row(self):
         state = base_state(["model"])
         turn = {
             "turn_id": "t1",
@@ -106,11 +106,11 @@ class StandardItemTests(unittest.TestCase):
             ],
         }
         tree = statusline.render_turn(state, turn)
-        self.assertEqual(len(tree["children"]), 2)
-        timing = tree["children"][1]
-        self.assertEqual(timing["type"], "row")
-        self.assertEqual(timing["props"].get("wrap"), "wrap")
-        text = flatten(timing)
+        self.assertEqual(tree["type"], "row")
+        self.assertEqual(tree["props"].get("wrap"), "wrap")
+        text = flatten(tree)
+        # Standard item and timing share one row.
+        self.assertIn("TestModel", text)
         self.assertIn("done", text)
         self.assertIn("tools", text)
         self.assertIn("MCP(rust_analyzer)", text)
