@@ -20,7 +20,6 @@ TOOL = {
     },
 }
 
-HISTOGRAM_LABELS = ["<0.5s", "0.5-2s", "2-10s", ">10s"]
 MAX_CATEGORIES = 4
 MAX_LABEL = 44
 DEFAULT_ITEMS = [
@@ -54,6 +53,10 @@ def row(children, gap=1):
 
 def col(children, gap=0):
     return {"type": "col", "props": {"gap": gap}, "children": children}
+
+
+def dot():
+    return text("·", color="status-metadata")
 
 
 def fmt(seconds):
@@ -313,62 +316,40 @@ def render_turn(state, turn):
         "interrupted": "warning",
     }.get(status, "status-metadata")
 
-    header = [
-        text(state_label, color=state_color, weight="bold"),
-        text("turn", color="status-metadata"),
-    ]
-    if elapsed is not None:
-        prefix = "" if status == "running" else ""
-        header.append(text(f"{prefix}{fmt(elapsed)}", color="status-metadata"))
-    header.append(text(f"{stats['call_count']} calls", color="status-metadata"))
-    header.append(text(f"tools {fmt(stats['tool_seconds'])}", color="status-usage"))
-
     lines = []
     standard = render_standard_line(state)
     if standard is not None:
         lines.append(standard)
-    lines.append(row(header))
+
+    chips = [
+        text(state_label, color=state_color, weight="bold"),
+        text("turn", color="status-metadata"),
+    ]
+    if elapsed is not None:
+        chips.append(text(fmt(elapsed), color="status-metadata"))
+    chips.append(text(f"{stats['call_count']} calls", color="status-metadata"))
+    chips.append(text(f"tools {fmt(stats['tool_seconds'])}", color="status-usage"))
 
     for entry in stats["categories"][:MAX_CATEGORIES]:
-        lines.append(
-            row(
-                [
-                    text(f"{entry['category']:<16}", color="status-metadata"),
-                    text(f"{entry['count']:>3} calls"),
-                    text(f"{fmt(entry['total']):>7}", color="status-usage"),
-                    text(f"p50 {fmt(entry['p50'])}", color="status-metadata"),
-                    text(f"p90 {fmt(entry['p90'])}", color="status-metadata"),
-                    text(f"max {fmt(entry['max'])}", color="status-metadata"),
-                ]
-            )
+        chips.append(dot())
+        chips.append(text(entry["category"], color="status-metadata"))
+        chips.append(text(f"{fmt(entry['total'])}", color="status-usage"))
+        chips.append(
+            text(f"{entry['count']}× p50 {fmt(entry['p50'])}", color="status-metadata")
+        )
+        chips.append(
+            text(f"p90 {fmt(entry['p90'])} max {fmt(entry['max'])}", color="status-metadata")
         )
 
     if stats["slowest"]:
-        lines.append(text("slowest", color="status-metadata", italic=True))
+        chips.append(dot())
+        chips.append(text("slowest", color="status-metadata"))
         for call in stats["slowest"]:
-            lines.append(
-                row(
-                    [
-                        text(f"{fmt(call['seconds']):>7}", color="status-usage"),
-                        text(shorten(call["label"])),
-                    ]
-                )
+            chips.append(
+                text(f"{fmt(call['seconds'])} {shorten(call['label'], 28)}", color="status-metadata")
             )
 
-    if stats["call_count"]:
-        peak = max(stats["histogram"]) or 1
-        lines.append(text("histogram", color="status-metadata", italic=True))
-        for label, count in zip(HISTOGRAM_LABELS, stats["histogram"]):
-            bar = "█" * max(1, round(count / peak * 12)) if count else ""
-            lines.append(
-                row(
-                    [
-                        text(f"{label:<8}", color="status-metadata"),
-                        text(f"{count:>3} "),
-                        text(bar, color="status-progress"),
-                    ]
-                )
-            )
+    lines.append(row(chips, gap=1))
 
     return col(lines, gap=0)
 

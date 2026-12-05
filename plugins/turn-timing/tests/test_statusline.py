@@ -89,6 +89,33 @@ class StandardItemTests(unittest.TestCase):
         self.assertIn("working", text)
         self.assertIn("no rollout log", text)
 
+    def test_timing_is_single_wrapping_row(self):
+        state = base_state(["model"])
+        turn = {
+            "turn_id": "t1",
+            "status": "complete",
+            "duration_ms": 120000,
+            "calls": [
+                {"category": "shell", "label": "ls", "seconds": 0.1},
+                {"category": "shell", "label": "cargo test", "seconds": 3.0},
+                {
+                    "category": "MCP(rust_analyzer)",
+                    "label": "symbols",
+                    "seconds": 1.5,
+                },
+            ],
+        }
+        tree = statusline.render_turn(state, turn)
+        self.assertEqual(len(tree["children"]), 2)
+        timing = tree["children"][1]
+        self.assertEqual(timing["type"], "row")
+        self.assertEqual(timing["props"].get("wrap"), "wrap")
+        text = flatten(timing)
+        self.assertIn("done", text)
+        self.assertIn("tools", text)
+        self.assertIn("MCP(rust_analyzer)", text)
+        self.assertIn("slowest", text)
+
 
 class TokensTests(unittest.TestCase):
     def test_compact_tokens(self):
