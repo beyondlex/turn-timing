@@ -1,0 +1,10 @@
+{
+  "version": "0.1.0",
+  "name": "turn-timing",
+  "mcpServers": "./.mcp.json",
+  "description": "Shows per-turn tool-call timing in the Codex footer without interrupting the running turn.",
+  "author": {
+    "name": "turn-timing contributors"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,186 @@
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from rollout import duration_seconds, parse_turns, percentile, summarize
+
+
+def write_rollout(records):
+    handle = tempfile.NamedTemporaryFile(
+        "w", suffix=".jsonl", delete=False, encoding="utf-8"
+    )
+    try:
+        for record in records:
+            handle.write(json.dumps(record) + "\n")
+    finally:
+        handle.close()
+    return handle.name
+
+
+def task_started(turn_id, started_at=1000):
+    return {
+        "type": "event_msg",
+        "payload": {"type": "task_started", "turn_id": turn_id, "started_at": started_at},
+    }
+
+
+def item_completed(turn_id, item, timestamp="2026-01-01T00:00:00Z"):
+    return {
+        "type": "event_msg",
+        "timestamp": timestamp,
+        "payload": {"type": "item_completed", "turn_id": turn_id, "item": item},
+    }
+
+
+def task_complete(turn_id, duration_ms):
+    return {
+        "type": "event_msg",
+        "payload": {
+            "type": "task_complete",
+            "turn_id": turn_id,
+            "duration_ms": duration_ms,
+            "time_to_first_token_ms": 500,
+        },
+    }
+
+
+def shell_item(cmd, secs, nanos=0, status="completed"):
+    return {
+        "type": "CommandExecution",
+        "command": ["/bin/zsh", "-lc", cmd],
+        "parsed_cmd": [{"type": "unknown", "cmd": cmd}],
+        "duration": {"secs": secs, "nanos": nanos},
+        "status": status,
+    }
+
+
+class DurationTests(unittest.TestCase):
+    def test_duration_seconds(self):
+        self.assertAlmostEqual(
+            duration_seconds({"secs": 2, "nanos": 500_000_000}), 2.5
+        )
+        self.assertIsNone(duration_seconds("2s"))
+        self.assertIsNone(duration_seconds(None))
+
+    def test_percentile(self):
+        self.assertEqual(percentile([], 0.5), 0.0)
+        self.assertEqual(percentile([1, 2, 3, 4, 5], 0.5), 3)
+        self.assertEqual(percentile([1, 2, 3, 4, 5], 0.9), 5)
+
+
+class ParseTests(unittest.TestCase):
+    def test_attributes_calls_to_their_turn(self):
+        path = write_rollout(
+            [
+                task_started("t1"),
+                item_completed("t1", shell_item("ls", 1)),
+                task_complete("t1", 5000),
+                task_started("t2", 2000),
+                item_completed("t2", shell_item("cargo test", 3)),
+                item_completed(
+                    "t2",
+                    {
+                        "type": "McpToolCall",
+                        "server": "rust_analyzer",
+                        "tool": "symbols",
+                        "duration": {"secs": 0, "nanos": 400_000_000},
+                    },
+                ),
+            ]
+        )
+        try:
+            turns = parse_turns(path)
+        finally:
+            os.unlink(path)
+
+        self.assertEqual([turn["turn_id"] for turn in turns], ["t1", "t2"])
+        self.assertEqual(turns[0]["status"], "complete")
+        self.assertEqual(turns[0]["duration_ms"], 5000)
+        self.assertEqual(len(turns[0]["calls"]), 1)
+        self.assertEqual(turns[1]["status"], "running")
+        self.assertEqual(len(turns[1]["calls"]), 2)
+        self.assertEqual(turns[1]["calls"][1]["category"], "MCP(rust_analyzer)")
+
+    def test_command_label_falls_back_to_argv(self):
+        path = write_rollout(
+            [
+                task_started("t1"),
+                item_completed(
+                    "t1",
+                    {
+                        "type": "CommandExecution",
+                        "command": ["/bin/bash", "-lc", "echo hi"],
+                        "duration": {"secs": 1, "nanos": 0},
+                    },
+                ),
+            ]
+        )
+        try:
+            turns = parse_turns(path)
+        finally:
+            os.unlink(path)
+        self.assertEqual(turns[0]["calls"][0]["label"], "echo hi")
+
+    def test_interrupted_turn_is_marked(self):
+        path = write_rollout(
+            [
+                task_started("t1"),
+                {
+                    "type": "event_msg",
+                    "payload": {
+                        "type": "turn_aborted",
+                        "turn_id": "t1",
+                        "reason": "interrupted",
+                        "duration_ms": 4200,
+                    },
+                },
+            ]
+        )
+        try:
+            turns = parse_turns(path)
+        finally:
+            os.unlink(path)
+        self.assertEqual(turns[0]["status"], "interrupted")
+        self.assertEqual(turns[0]["duration_ms"], 4200)
+
+    def test_ignores_malformed_lines(self):
+        handle = tempfile.NamedTemporaryFile(
+            "w", suffix=".jsonl", delete=False, encoding="utf-8"
+        )
+        handle.write("not json\n")
+        handle.write(json.dumps(task_started("t1")) + "\n")
+        handle.write(json.dumps({"type": "event_msg", "payload": "oops"}) + "\n")
+        handle.close()
+        try:
+            turns = parse_turns(handle.name)
+        finally:
+            os.unlink(handle.name)
+        self.assertEqual(len(turns), 1)
+
+
+class SummaryTests(unittest.TestCase):
+    def test_summary_groups_and_histogram(self):
+        turn = {
+            "calls": [
+                {"category": "shell", "label": "a", "seconds": 0.2},
+                {"category": "shell", "label": "b", "seconds": 1.0},
+                {"category": "shell", "label": "c", "seconds": 3.0},
+                {"category": "MCP(x)", "label": "d", "seconds": 12.0},
+            ]
+        }
+        stats = summarize(turn)
+        self.assertEqual(stats["call_count"], 4)
+        self.assertAlmostEqual(stats["tool_seconds"], 16.2)
+        self.assertEqual(stats["histogram"], [1, 1, 1, 1])
+        self.assertEqual(stats["slowest"][0]["label"], "d")
+        shell = next(c for c in stats["categories"] if c["category"] == "shell")
+        self.assertEqual(shell["count"], 3)
+        self.assertAlmostEqual(shell["total"], 4.2)
+
+
+if __name__ == "__main__":
+    unittest.main()

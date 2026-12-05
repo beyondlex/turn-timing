@@ -1,0 +1,50 @@
+# Codex Turn Timing
+
+A statusline provider for the Codex CLI that shows how time was spent in the
+current turn, updated in the footer without interrupting the running turn.
+
+## What it shows
+
+- Turn state (`running` / `done` / `interrupted`) and wall-clock duration.
+- Tool-call count and total tool time.
+- Per-category latency: call count, total, p50, p90, max.
+- The three slowest calls in the turn.
+- A duration histogram (`<0.5s`, `0.5-2s`, `2-10s`, `>10s`).
+
+## Install
+
+```sh
+codex plugin marketplace add <owner>/turn-timing
+codex plugin add turn-timing@codex-turn-timing
+```
+
+Then enable **Custom status line** in `/experimental`, open `/statusline`,
+choose **Turn timing**, and restart the TUI.
+
+## How it works
+
+The provider is a stdio MCP server (`statusline.py`). Codex polls it roughly
+once per second and passes the current `thread.id` in the resource read
+metadata. The provider finds the matching `rollout-*.jsonl` under
+`$CODEX_HOME/sessions`, attributes completed `CommandExecution` and
+`McpToolCall` items to the latest turn by `turn_id`, and renders the summary.
+
+Because tool items are only written on completion, a call still in flight is
+not counted until it finishes.
+
+## Data source and compatibility
+
+Timings come from local rollout logs. The parser reads:
+
+- `task_started` / `task_complete` / `turn_aborted` for turn boundaries.
+- `item_completed` with `duration` on `CommandExecution` and `McpToolCall`.
+
+These are internal record shapes observed on Codex CLI `0.174.0`. Unknown or
+missing fields are skipped rather than guessed, so a format change degrades to
+an empty or partial view instead of a wrong number.
+
+## Test
+
+```sh
+python3 -m unittest discover -s plugins/turn-timing/tests
+```

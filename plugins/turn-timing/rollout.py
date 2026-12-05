@@ -1,0 +1,201 @@
+"""Parse a Codex rollout file into per-turn tool-call timings."""
+
+import json
+import os
+from pathlib import Path
+
+
+def codex_home():
+    """Return the Codex home directory, honouring CODEX_HOME."""
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
+def find_rollout(thread_id):
+    """Locate the rollout file for a thread id."""
+    sessions = codex_home() / "sessions"
+    if not sessions.is_dir():
+        return None
+    if thread_id:
+        matches = sorted(sessions.rglob(f"*{thread_id}*.jsonl"))
+        if matches:
+            return matches[-1]
+    return None
+
+
+def duration_seconds(value):
+    """Convert a {secs, nanos} duration into seconds."""
+    if isinstance(value, dict):
+        secs = value.get("secs") or 0
+        nanos = value.get("nanos") or 0
+        if isinstance(secs, (int, float)) and isinstance(nanos, (int, float)):
+            return float(secs) + float(nanos) / 1e9
+    return None
+
+
+def tool_label(item):
+    """Return a display label and category for a completed tool item."""
+    kind = item.get("type")
+    if kind == "CommandExecution":
+        return "shell", command_label(item)
+    if kind == "McpToolCall":
+        server = item.get("server") or "mcp"
+        tool = item.get("tool") or "tool"
+        return f"MCP({server})", str(tool)
+    return None, None
+
+
+def command_label(item):
+    """Return a readable command string for a CommandExecution item."""
+    parsed = item.get("parsed_cmd")
+    if isinstance(parsed, list):
+        for entry in parsed:
+            if isinstance(entry, dict):
+                cmd = entry.get("cmd")
+                if isinstance(cmd, str) and cmd.strip():
+                    return cmd.strip()
+
+    command = item.get("command")
+    if isinstance(command, str) and command.strip():
+        return command.strip()
+    if isinstance(command, list):
+        parts = [part for part in command if isinstance(part, str)]
+        if len(parts) >= 3 and parts[1] in ("-lc", "-c", "-lic"):
+            return parts[-1].strip()
+        if parts:
+            return " ".join(parts).strip()
+    return "(command)"
+
+
+def parse_turns(path):
+    """Return the turns in a rollout file, oldest first."""
+    turns = []
+    by_id = {}
+    current = None
+
+    with open(path, "r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except (json.JSONDecodeError, ValueError):
+                continue
+            if not isinstance(record, dict):
+                continue
+            payload = record.get("payload")
+            if not isinstance(payload, dict):
+                continue
+
+            kind = payload.get("type")
+            if kind == "task_started":
+                turn = {
+                    "turn_id": payload.get("turn_id"),
+                    "started_at": payload.get("started_at"),
+                    "completed_at": None,
+                    "duration_ms": None,
+                    "time_to_first_token_ms": None,
+                    "status": "running",
+                    "calls": [],
+                }
+                turns.append(turn)
+                if turn["turn_id"]:
+                    by_id[turn["turn_id"]] = turn
+                current = turn
+                continue
+
+            if kind in ("task_complete", "turn_aborted"):
+                turn = by_id.get(payload.get("turn_id")) or current
+                if turn is None:
+                    continue
+                turn["completed_at"] = payload.get("completed_at")
+                turn["duration_ms"] = payload.get("duration_ms")
+                turn["time_to_first_token_ms"] = payload.get("time_to_first_token_ms")
+                turn["status"] = (
+                    "interrupted"
+                    if kind == "turn_aborted"
+                    else "complete"
+                )
+                if current is turn:
+                    current = None
+                continue
+
+            if kind == "item_completed":
+                item = payload.get("item")
+                if not isinstance(item, dict):
+                    continue
+                category, label = tool_label(item)
+                if category is None:
+                    continue
+                seconds = duration_seconds(item.get("duration"))
+                if seconds is None:
+                    continue
+                turn = by_id.get(payload.get("turn_id")) or current
+                if turn is None:
+                    continue
+                turn["calls"].append(
+                    {
+                        "category": category,
+                        "label": label,
+                        "seconds": seconds,
+                        "status": item.get("status"),
+                        "timestamp": record.get("timestamp"),
+                    }
+                )
+
+    return turns
+
+
+def percentile(values, fraction):
+    """Return the percentile of a non-empty list using nearest-rank."""
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    index = max(0, min(len(ordered) - 1, int(round(fraction * (len(ordered) - 1)))))
+    return ordered[index]
+
+
+def summarize(turn):
+    """Aggregate one turn's calls into display-ready statistics."""
+    calls = turn.get("calls") or []
+    total_tool = sum(call["seconds"] for call in calls)
+
+    groups = {}
+    for call in calls:
+        bucket = groups.setdefault(call["category"], [])
+        bucket.append(call)
+
+    categories = []
+    for category, bucket in groups.items():
+        seconds = [call["seconds"] for call in bucket]
+        categories.append(
+            {
+                "category": category,
+                "count": len(bucket),
+                "total": sum(seconds),
+                "p50": percentile(seconds, 0.5),
+                "p90": percentile(seconds, 0.9),
+                "max": max(seconds),
+            }
+        )
+    categories.sort(key=lambda entry: entry["total"], reverse=True)
+
+    slowest = sorted(calls, key=lambda call: call["seconds"], reverse=True)[:3]
+
+    edges = [0.5, 2.0, 10.0]
+    histogram = [0] * (len(edges) + 1)
+    for call in calls:
+        index = 0
+        for edge in edges:
+            if call["seconds"] >= edge:
+                index += 1
+        histogram[index] += 1
+
+    return {
+        "call_count": len(calls),
+        "tool_seconds": total_tool,
+        "categories": categories,
+        "slowest": slowest,
+        "histogram": histogram,
+        "histogram_edges": edges,
+    }
