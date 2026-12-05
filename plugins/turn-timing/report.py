@@ -52,8 +52,28 @@ def select_turns(turns, args):
             if turn_id and turn_id.startswith(wanted):
                 matches.append(turn)
         return matches[-1:] if matches else []
+    # The `!turn-timing-report` call runs inside a turn of its own, so the most
+    # recent turn is usually just this command. Skip it unless asked.
+    candidates = turns
+    if not args.include_current and looks_like_report_turn(turns[-1]):
+        candidates = turns[:-1]
     count = max(1, args.turns)
-    return turns[-count:]
+    return candidates[-count:] if candidates else turns[-count:]
+
+
+def looks_like_report_turn(turn):
+    """Detect the turn created by running the report command itself."""
+    calls = turn.get("calls") or []
+    if not calls:
+        return True
+    if len(calls) > 2:
+        return False
+    for call in calls:
+        label = str(call.get("label") or "")
+        key = str(call.get("command_key") or "")
+        if "turn-timing-report" in label or "turn-timing-report" in key:
+            return True
+    return False
 
 
 def sparkline(calls, width=40):
@@ -210,6 +230,11 @@ def main(argv=None):
     )
     parser.add_argument(
         "--full", action="store_true", help="Do not truncate long commands"
+    )
+    parser.add_argument(
+        "--include-current",
+        action="store_true",
+        help="Include the turn created by running this report",
     )
     args = parser.parse_args(argv)
 

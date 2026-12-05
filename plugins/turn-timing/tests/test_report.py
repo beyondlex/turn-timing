@@ -86,6 +86,32 @@ class ReportTests(unittest.TestCase):
         code, _ = self.run_report(["--file", self.handle.name, "--turn", "zzz"])
         self.assertEqual(code, 1)
 
+    def test_skips_report_turn_by_default(self):
+        turns = [
+            {"turn_id": "a", "status": "complete", "calls": [{"label": "cargo test"}] * 5},
+            {
+                "turn_id": "b",
+                "status": "running",
+                "calls": [{"label": "turn-timing-report", "command_key": "turn-timing-report"}],
+            },
+        ]
+        args = __import__("argparse").Namespace(
+            turn=None, turns=1, include_current=False
+        )
+        selected = report.select_turns(turns, args)
+        self.assertEqual([t["turn_id"] for t in selected], ["a"])
+
+    def test_include_current_keeps_report_turn(self):
+        turns = [
+            {"turn_id": "a", "status": "complete", "calls": [{"label": "x"}] * 5},
+            {"turn_id": "b", "status": "running", "calls": []},
+        ]
+        args = __import__("argparse").Namespace(
+            turn=None, turns=1, include_current=True
+        )
+        selected = report.select_turns(turns, args)
+        self.assertEqual([t["turn_id"] for t in selected], ["b"])
+
     def test_sparkline_handles_empty(self):
         self.assertEqual(report.sparkline([]), "")
 
