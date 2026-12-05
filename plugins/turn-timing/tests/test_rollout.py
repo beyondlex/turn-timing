@@ -12,6 +12,7 @@ from rollout import (
     parse_turns,
     percentile,
     summarize,
+    summarize_session,
 )
 
 
@@ -274,6 +275,30 @@ class SummaryTests(unittest.TestCase):
         }
         stats = summarize(turn)
         self.assertAlmostEqual(stats["tool_seconds"], 4.0)
+
+    def test_session_summary_adds_turns(self):
+        turns = [
+            {
+                "status": "complete",
+                "duration_ms": 10000,
+                "tool_intervals": [(0.0, 2.0)],
+                "calls": [{"category": "shell", "label": "ls", "seconds": 2.0}],
+            },
+            {
+                "status": "complete",
+                "duration_ms": 20000,
+                "tool_intervals": [(0.0, 5.0)],
+                "calls": [{"category": "shell", "label": "cargo test", "seconds": 5.0}],
+                "reasoning_seconds": 4.0,
+            },
+        ]
+        stats = summarize_session(turns)
+        self.assertEqual(stats["turn_count"], 2)
+        self.assertEqual(stats["call_count"], 2)
+        self.assertAlmostEqual(stats["wall_seconds"], 30.0)
+        self.assertAlmostEqual(stats["tool_seconds"], 7.0)
+        self.assertAlmostEqual(stats["wall_seconds"] - stats["tool_seconds"], stats["model_seconds"])
+        self.assertAlmostEqual(stats["reasoning_seconds"], 4.0)
 
 
 class CommandKeyTests(unittest.TestCase):

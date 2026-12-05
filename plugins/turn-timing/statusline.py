@@ -11,6 +11,7 @@ from rollout import (
     find_rollout,
     parse_turns,
     summarize,
+    summarize_session,
     turn_wall_seconds,
 )
 
@@ -422,7 +423,45 @@ def render(state):
     if not turns:
         return notice(state, "no turns recorded yet")
 
-    return render_turn(state, turns[-1])
+    return render_session(state, turns)
+
+
+def render_session(state, turns):
+    """Render whole-session statistics in the footer."""
+    stats = summarize_session(turns, now=time.time())
+
+    chips = standard_chips(state)
+    if chips:
+        chips.append(dot())
+
+    elapsed = stats.get("wall_seconds")
+    if elapsed is not None:
+        chips.append(text(fmt(elapsed), color="status-state", weight="bold"))
+    chips.append(
+        text(
+            f"tools {fmt(stats['tool_seconds'])} {stats['call_count']}×",
+            color="status-usage",
+        )
+    )
+    reasoning = stats.get("reasoning_seconds") or 0.0
+    if reasoning >= 0.1:
+        chips.append(dot())
+        chips.append(text(f"reasoning {fmt(reasoning)}", color="status-mode"))
+    speed = stats.get("token_speed")
+    if speed and speed["tokens_per_second"] > 0:
+        chips.append(dot())
+        chips.append(
+            text(f"{speed['tokens_per_second']:.0f} tok/s", color="status-usage")
+        )
+
+    for entry in stats["categories"][:MAX_CATEGORIES]:
+        chips.append(dot())
+        chips.append(text(entry["category"], color="status-metadata"))
+        chips.append(
+            text(f"{fmt(entry['total'])} {entry['count']}×", color="status-usage")
+        )
+
+    return row(chips, gap=1)
 
 
 def respond(method, params):

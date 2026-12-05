@@ -475,6 +475,91 @@ def summarize(turn):
     }
 
 
+def summarize_session(turns, now=None):
+    """Aggregate every turn using the same accounting as summarize.
+
+    Tool waits across turns are sequential, so their union times add up.
+    A running turn keeps ticking until the current time.
+    """
+    calls = []
+    total_wall = 0.0
+    total_tool = 0.0
+    reasoning = 0.0
+    tokens = 0.0
+    model_measured = 0.0
+
+    for turn in turns:
+        calls.extend(turn.get("calls") or [])
+        wall = turn_wall_seconds(turn)
+        if (
+            turn.get("status") == "running"
+            and isinstance(turn.get("started_ts"), (int, float))
+            and now is not None
+        ):
+            wall = max(0.0, now - turn["started_ts"])
+        total_wall += wall or 0.0
+        total_tool += tool_union_seconds(turn)
+        reasoning += turn.get("reasoning_seconds") or 0.0
+        speed = token_speed(turn)
+        if speed:
+            tokens += speed["output_tokens"]
+            model_measured += speed["seconds"]
+
+    model_seconds = max(0.0, total_wall - total_tool) if total_tool else 0.0
+    duration_total = sum(call["seconds"] for call in calls)
+    scale = total_tool / duration_total if duration_total > 0 else 0.0
+
+    groups = {}
+    for call in calls:
+        groups.setdefault(call["category"], []).append(call)
+    categories = []
+    for category, bucket in groups.items():
+        categories.append(
+            {
+                "category": category,
+                "count": len(bucket),
+                "total": sum(call["seconds"] for call in bucket) * scale,
+            }
+        )
+    categories.sort(key=lambda entry: entry["total"], reverse=True)
+
+    commands = {}
+    for call in calls:
+        if call.get("category") != "shell":
+            continue
+        key = call.get("command_key") or command_key(call.get("label", ""))
+        commands.setdefault(key, []).append(call)
+    by_command = [
+        {
+            "command": key,
+            "count": len(bucket),
+            "total": sum(call["seconds"] for call in bucket) * scale,
+        }
+        for key, bucket in commands.items()
+    ]
+    by_command.sort(key=lambda entry: entry["total"], reverse=True)
+
+    return {
+        "turn_count": len(turns),
+        "call_count": len(calls),
+        "tool_seconds": total_tool,
+        "model_seconds": model_seconds,
+        "reasoning_seconds": reasoning,
+        "wall_seconds": total_wall,
+        "token_speed": (
+            {
+                "tokens_per_second": tokens / model_measured,
+                "output_tokens": tokens,
+                "seconds": model_measured,
+            }
+            if model_measured > 0 and tokens > 0
+            else None
+        ),
+        "categories": categories,
+        "commands": by_command,
+    }
+
+
 def tool_union_seconds(turn):
     """Wall time covered by tool calls, counting parallel overlap once."""
     intervals = turn.get("tool_intervals") or []
