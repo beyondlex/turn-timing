@@ -373,11 +373,18 @@ def percentile(values, fraction):
 def summarize(turn):
     """Aggregate one turn's calls into display-ready statistics."""
     calls = turn.get("calls") or []
-    span_tool = turn.get("tool_span_seconds")
+    span_tool = tool_union_seconds(turn)
     total_tool = (
         span_tool if isinstance(span_tool, (int, float)) and span_tool > 0
         else sum(call["seconds"] for call in calls)
     )
+    wall = turn_wall_seconds(turn)
+    # Model time is whatever wall time is not spent waiting on tools. This keeps
+    # tools + model + other == wall even when calls run in parallel.
+    if wall is not None and span_tool:
+        model_seconds = max(0.0, wall - total_tool)
+    else:
+        model_seconds = turn.get("model_seconds") or 0.0
 
     groups = {}
     for call in calls:
@@ -456,16 +463,34 @@ def summarize(turn):
     return {
         "call_count": len(calls),
         "tool_seconds": total_tool,
-        "tool_seconds_source": "span" if span_tool else "duration",
-        "model_seconds": turn.get("model_seconds") or 0.0,
+        "tool_seconds_source": "union" if span_tool else "duration",
+        "model_seconds": model_seconds,
         "token_speed": token_speed(turn),
-        "wall_seconds": turn_wall_seconds(turn),
+        "wall_seconds": wall,
         "categories": categories,
         "commands": by_command,
         "slowest": slowest,
         "histogram": histogram,
         "histogram_edges": edges,
     }
+
+
+def tool_union_seconds(turn):
+    """Wall time covered by tool calls, counting parallel overlap once."""
+    intervals = turn.get("tool_intervals") or []
+    if not intervals:
+        return turn.get("tool_span_seconds") or 0.0
+    ordered = sorted(intervals)
+    total = 0.0
+    start, end = ordered[0]
+    for begin, finish in ordered[1:]:
+        if begin <= end:
+            end = max(end, finish)
+        else:
+            total += end - start
+            start, end = begin, finish
+    total += end - start
+    return max(0.0, total)
 
 
 def token_speed(turn):
@@ -483,7 +508,7 @@ def token_speed(turn):
         return None
     total_output = sum(response.get("output_tokens") or 0 for response in ordered)
     wall = turn_wall_seconds(turn)
-    tool = turn.get("tool_span_seconds") or 0.0
+    tool = tool_union_seconds(turn)
     if wall is not None:
         elapsed = max(0.0, wall - tool)
     else:

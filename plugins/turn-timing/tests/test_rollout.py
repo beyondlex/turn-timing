@@ -249,6 +249,32 @@ class SummaryTests(unittest.TestCase):
         stats = summarize({"calls": []})
         self.assertIsNone(stats["token_speed"])
 
+    def test_parallel_tool_intervals_count_overlap_once(self):
+        turn = {
+            "duration_ms": 10000,
+            "tool_intervals": [(0.0, 6.0), (1.0, 6.0), (2.0, 6.0)],
+            "calls": [
+                {"category": "shell", "label": "a", "seconds": 6.0},
+                {"category": "shell", "label": "b", "seconds": 5.0},
+                {"category": "shell", "label": "c", "seconds": 4.0},
+            ],
+        }
+        stats = summarize(turn)
+        self.assertAlmostEqual(stats["tool_seconds"], 6.0)
+        self.assertAlmostEqual(stats["model_seconds"], 4.0)
+        self.assertAlmostEqual(
+            stats["tool_seconds"] + stats["model_seconds"], 10.0
+        )
+
+    def test_disjoint_intervals_add_up(self):
+        turn = {
+            "duration_ms": 10000,
+            "tool_intervals": [(0.0, 2.0), (3.0, 5.0)],
+            "calls": [],
+        }
+        stats = summarize(turn)
+        self.assertAlmostEqual(stats["tool_seconds"], 4.0)
+
 
 class CommandKeyTests(unittest.TestCase):
     def test_reduces_commands_to_programs(self):
