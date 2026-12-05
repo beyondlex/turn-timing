@@ -127,6 +127,19 @@ def print_turn(index, total, turn, show_calls, full):
         )
     print()
 
+    if stats["commands"]:
+        print(f"  {'command':<28}{'calls':>6}{'total':>9}{'p50':>8}{'p90':>8}{'max':>8}")
+        for entry in stats["commands"]:
+            print(
+                f"  {shorten(entry['command'], 27, enabled=not full):<28}"
+                f"{entry['count']:>6}"
+                f"{fmt(entry['total']):>9}"
+                f"{fmt(entry['p50']):>8}"
+                f"{fmt(entry['p90']):>8}"
+                f"{fmt(entry['max']):>8}"
+            )
+        print()
+
     edges = stats["histogram_edges"]
     labels = [f"<{edges[0]}s"]
     for low, high in zip(edges, edges[1:]):

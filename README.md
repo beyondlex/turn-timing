@@ -67,7 +67,8 @@ the TUI with a local shell call (no model turn, nothing interrupted):
 
 It defaults to the current thread via `CODEX_THREAD_ID` and shows wall time,
 first-token latency, tool share, per-category p50/p90/max, a duration
-histogram, the slowest calls, and a chronological timeline.
+histogram, shell commands grouped by program (`cargo test`, `git push`, `rg`),
+the slowest calls, and a chronological timeline.
 
 Options:
 

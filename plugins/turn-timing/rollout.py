@@ -1,5 +1,6 @@
 """Parse a Codex rollout file into per-turn tool-call timings."""
 
+import shlex
 import json
 import os
 from pathlib import Path
@@ -95,6 +96,85 @@ def command_label(item):
     return "(command)"
 
 
+_WRAPPERS = {
+    "sudo", "time", "nohup", "env", "exec", "command", "builtin",
+}
+_SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
+_SKIP_WORDS = {
+    "cd", "export", "set", "unset", "alias", "source", "if", "then", "else",
+    "elif", "fi", "for", "do", "done", "while", "until", "case", "esac",
+    "return", "exit", "true", "false", ":", "(", ")", "{", "}", "!",
+}
+# Commands whose meaning lives in their first argument (cargo test vs cargo build).
+_SUBCOMMANDS = {"cargo", "git", "go", "npm", "pnpm", "yarn", "docker", "kubectl", "gh"}
+
+
+def command_key(label):
+    """Reduce a command line to a stable key like 'cargo test' or 'git push'."""
+    if not label or label == "(command)":
+        return "(command)"
+    segments = [segment.strip() for segment in label.split(";") if segment.strip()]
+    for segment in segments:
+        for piece in segment.split("&&"):
+            piece = piece.strip()
+            if not piece or piece.startswith("#"):
+                continue
+            try:
+                tokens = shlex.split(piece, posix=True)
+            except ValueError:
+                tokens = piece.split()
+            tokens = _unwrap(tokens)
+            if not tokens:
+                continue
+            first = os.path.basename(tokens[0])
+            if first in _SKIP_WORDS:
+                continue
+            if first in _SUBCOMMANDS:
+                words = [first]
+                for token in tokens[1:]:
+                    if token.startswith("-"):
+                        break
+                    words.append(token)
+                    break
+                return " ".join(words)
+            return first
+    return "(command)"
+
+
+def _unwrap(tokens):
+    """Strip prefixes and script wrappers to reach the real command tokens."""
+    while tokens:
+        first = os.path.basename(tokens[0])
+        if first in _WRAPPERS:
+            tokens = tokens[1:]
+            # Drop wrapper options such as `sudo -E` or `env -i`.
+            while tokens and tokens[0].startswith("-"):
+                tokens = tokens[1:]
+            continue
+        if first in _SHELLS and len(tokens) >= 3 and tokens[1].startswith("-"):
+            try:
+                inner = shlex.split(tokens[-1], posix=True)
+            except ValueError:
+                inner = tokens[-1].split()
+            if inner:
+                tokens = inner
+                continue
+            return []
+        if "=" in tokens[0] and not tokens[0].startswith("/"):
+            tokens = tokens[1:]
+            continue
+        if first == "cd":
+            tokens = tokens[2:]
+            continue
+        if first in _SKIP_WORDS:
+            tokens = tokens[1:]
+            continue
+        if tokens[0].startswith("$"):
+            return []
+        return tokens
+    return []
+
+
 def parse_turns(path):
     """Return the turns in a rollout file, oldest first."""
     turns = []
@@ -181,6 +261,7 @@ def parse_turns(path):
                     {
                         "category": category,
                         "label": label,
+                        "command_key": command_key(label) if category == "shell" else None,
                         "seconds": seconds,
                         "status": item.get("status"),
                         "timestamp": record.get("timestamp"),
@@ -224,6 +305,28 @@ def summarize(turn):
         )
     categories.sort(key=lambda entry: entry["total"], reverse=True)
 
+    commands = {}
+    for call in calls:
+        if call.get("category") != "shell":
+            continue
+        key = call.get("command_key") or command_key(call.get("label", ""))
+        commands.setdefault(key, []).append(call)
+
+    by_command = []
+    for key, bucket in commands.items():
+        seconds = [call["seconds"] for call in bucket]
+        by_command.append(
+            {
+                "command": key,
+                "count": len(bucket),
+                "total": sum(seconds),
+                "p50": percentile(seconds, 0.5),
+                "p90": percentile(seconds, 0.9),
+                "max": max(seconds),
+            }
+        )
+    by_command.sort(key=lambda entry: entry["total"], reverse=True)
+
     slowest = sorted(calls, key=lambda call: call["seconds"], reverse=True)[:3]
 
     edges = [0.5, 2.0, 10.0]
@@ -239,6 +342,7 @@ def summarize(turn):
         "call_count": len(calls),
         "tool_seconds": total_tool,
         "categories": categories,
+        "commands": by_command,
         "slowest": slowest,
         "histogram": histogram,
         "histogram_edges": edges,
