@@ -182,6 +182,63 @@ class ParseTests(unittest.TestCase):
         self.assertAlmostEqual(turns[0]["reasoning_seconds"], 5.0)
         self.assertAlmostEqual(turns[0]["answer_seconds"], 4.0)
 
+    def test_polling_calls_are_not_counted_as_tool_time(self):
+        def response(kind, call_id, name, ts):
+            return {
+                "type": "response_item",
+                "timestamp": ts,
+                "payload": {
+                    "type": kind,
+                    "call_id": call_id,
+                    "name": name,
+                },
+            }
+
+        path = write_rollout(
+            [
+                task_started("t1"),
+                response("function_call", "c1", "exec_command", "2026-01-01T00:00:00Z"),
+                response(
+                    "function_call_output", "c1", None, "2026-01-01T00:00:10Z"
+                ),
+                response("function_call", "c2", "write_stdin", "2026-01-01T00:00:10Z"),
+                response(
+                    "function_call_output", "c2", None, "2026-01-01T00:00:40Z"
+                ),
+                task_complete("t1", 40000),
+            ]
+        )
+        try:
+            turn = parse_turns(path)[0]
+        finally:
+            os.unlink(path)
+        stats = summarize(turn)
+        self.assertAlmostEqual(stats["tool_seconds"], 10.0)
+        self.assertEqual(len(turn.get("polling_intervals") or []), 1)
+
+    def test_gen_does_not_span_intermediate_events(self):
+        path = write_rollout(
+            [
+                task_started("t1"),
+                item_completed("t1", shell_item("ls", 1), timestamp="2026-01-01T00:00:01Z"),
+                {
+                    "type": "response_item",
+                    "timestamp": "2026-01-01T00:00:03Z",
+                    "payload": {"type": "message", "role": "assistant"},
+                },
+                item_completed(
+                    "t1",
+                    {"type": "AgentMessage", "content": []},
+                    timestamp="2026-01-01T00:00:04Z",
+                ),
+            ]
+        )
+        try:
+            turn = parse_turns(path)[0]
+        finally:
+            os.unlink(path)
+        self.assertAlmostEqual(turn["answer_seconds"], 1.0)
+
     def test_ignores_malformed_lines(self):
         handle = tempfile.NamedTemporaryFile(
             "w", suffix=".jsonl", delete=False, encoding="utf-8"

@@ -74,6 +74,14 @@ def tool_label(item):
     return None, None
 
 
+_POLLING_TOOLS = {"write_stdin", "wait", "sleep"}
+
+
+def is_polling_call(name):
+    """Return True when a tool call only waits on an already-running process."""
+    return str(name or "") in _POLLING_TOOLS
+
+
 def command_label(item):
     """Return a readable command string for a CommandExecution item."""
     parsed = item.get("parsed_cmd")
@@ -284,24 +292,33 @@ def _consume(lines, turns, by_id):
         if record.get("type") == "response_item":
             now = parse_timestamp(record.get("timestamp"))
             call_id = payload.get("call_id")
+            tool_name = payload.get("name")
+            if now is not None and cursor is not None and current is not None:
+                cursor = max(cursor, now)
             if now is not None and call_id:
                 turn = current
                 if turn is not None:
                     turn["last_ts"] = max(turn.get("last_ts") or 0.0, now)
                     pending = turn.setdefault("pending_calls", {})
                     if payload.get("type") == "function_call":
-                        pending[call_id] = now
+                        pending[call_id] = (now, tool_name)
                     elif payload.get("type") == "function_call_output":
-                        started = pending.pop(call_id, None)
-                        if started is not None:
-                            ended = max(started, now)
-                            turn["tool_span_seconds"] = (
-                                turn.get("tool_span_seconds") or 0.0
-                            ) + (ended - started)
-                            turn.setdefault("tool_intervals", []).append(
-                                (started, ended)
-                            )
-                            turn["tool_spans"] = turn.get("tool_spans", 0) + 1
+                        entry = pending.pop(call_id, None)
+                        if entry is not None:
+                            started, name = entry
+                            if is_polling_call(name):
+                                turn.setdefault("polling_intervals", []).append(
+                                    (started, max(started, now))
+                                )
+                            else:
+                                ended = max(started, now)
+                                turn["tool_span_seconds"] = (
+                                    turn.get("tool_span_seconds") or 0.0
+                                ) + (ended - started)
+                                turn.setdefault("tool_intervals", []).append(
+                                    (started, ended)
+                                )
+                                turn["tool_spans"] = turn.get("tool_spans", 0) + 1
             continue
 
         if record.get("type") == "token_usage_record":
