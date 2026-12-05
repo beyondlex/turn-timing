@@ -10,6 +10,7 @@ from rollout import (
     latest_rollout,
     parse_turns,
     summarize,
+    summarize_session,
 )
 
 SPARK = " ▁▂▃▄▅▆▇█"
@@ -120,14 +121,7 @@ def print_turn(index, total, turn, show_calls, full):
     header.append(f"tool time {fmt(stats['tool_seconds'])}")
     print("  " + "  |  ".join(header))
 
-    reasoning = turn.get("reasoning_seconds") or 0.0
-    answer = turn.get("answer_seconds") or 0.0
-    model = stats.get("model_seconds") or 0.0
-    if reasoning or answer:
-        print(
-            f"  reasoning ~{fmt(reasoning)}  |  answer ~{fmt(answer)}"
-            "  (estimated from log timestamps)"
-        )
+    parts = stats.get("breakdown") or {}
     speed = stats.get("token_speed")
     if speed:
         print(
@@ -136,15 +130,29 @@ def print_turn(index, total, turn, show_calls, full):
             f" over {fmt(speed['seconds'])} model time)"
         )
 
-    if elapsed:
-        accounted = model + stats["tool_seconds"]
-        print(
-            f"  time share of {fmt(elapsed)} wall:"
-            f"  tools {pct(stats['tool_seconds'], elapsed)}"
-            f"  |  model {pct(model, elapsed)}"
-            f"  |  other {pct(max(0.0, elapsed - accounted), elapsed)}"
+    if parts:
+        wall = parts["wall"]
+        total = (
+            parts["tools"]
+            + parts["wait"]
+            + parts["think"]
+            + parts["gen"]
+            + parts["other"]
         )
-        print(f"  accounted: ~{fmt(accounted)} of {fmt(elapsed)} wall")
+        print(
+            f"  time breakdown of {fmt(wall)} wall:"
+            f"  tools {fmt(parts['tools'])} ({pct(parts['tools'], wall)})"
+            f"  |  wait {fmt(parts['wait'])} ({pct(parts['wait'], wall)})"
+        )
+        print(
+            f"    think {fmt(parts['think'])} ({pct(parts['think'], wall)})"
+            f"  |  gen {fmt(parts['gen'])} ({pct(parts['gen'], wall)})"
+            f"  |  other {fmt(parts['other'])} ({pct(parts['other'], wall)})"
+        )
+        print(
+            f"  check: {fmt(total)} of {fmt(wall)} wall"
+            f"  {'OK' if abs(total - wall) < 0.5 else 'MISMATCH'}"
+        )
     print()
 
     if not stats["categories"]:
@@ -263,6 +271,26 @@ def print_session_summary(turns, full):
         f"  |  model {fmt(total_model)} ({pct(total_model, total_wall)})"
         f"  |  calls {total_calls}"
     )
+    session_parts = summarize_session(turns).get("breakdown") or {}
+    if session_parts:
+        total = (
+            session_parts["tools"]
+            + session_parts["wait"]
+            + session_parts["think"]
+            + session_parts["gen"]
+            + session_parts["other"]
+        )
+        print(
+            f"  breakdown: tools {fmt(session_parts['tools'])}"
+            f"  |  wait {fmt(session_parts['wait'])}"
+            f"  |  think {fmt(session_parts['think'])}"
+            f"  |  gen {fmt(session_parts['gen'])}"
+            f"  |  other {fmt(session_parts['other'])}"
+        )
+        print(
+            f"  check: {fmt(total)} of {fmt(session_parts['wall'])}"
+            f"  {'OK' if abs(total - session_parts['wall']) < 0.5 else 'MISMATCH'}"
+        )
     if total_model_time > 0:
         print(
             f"  output {fmt_tokens(total_tokens)} tokens"

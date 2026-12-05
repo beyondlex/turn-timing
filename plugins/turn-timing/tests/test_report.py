@@ -130,7 +130,9 @@ class ReportTests(unittest.TestCase):
 
     def test_shows_time_share_lines(self):
         _, output = self.run_report(["--file", self.handle.name, "--turns", "1"])
-        self.assertIn("time share of", output)
+        self.assertIn("time breakdown of", output)
+        self.assertIn("wait", output)
+        self.assertIn("check:", output)
         self.assertIn("wall%", output)
         self.assertIn("tool%", output)
 

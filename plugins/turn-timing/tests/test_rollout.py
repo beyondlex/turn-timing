@@ -266,6 +266,70 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(call["label"], "lib.rs")
         self.assertGreaterEqual(call["seconds"], 0.0)
 
+    def test_breakdown_parts_sum_to_wall(self):
+        path = write_rollout(
+            [
+                task_started("t1"),
+                item_completed(
+                    "t1",
+                    shell_item("cargo test", 3),
+                    timestamp="2026-01-01T00:00:03Z",
+                ),
+                item_completed(
+                    "t1",
+                    {"type": "Reasoning", "summary_text": []},
+                    timestamp="2026-01-01T00:00:08Z",
+                ),
+                item_completed(
+                    "t1",
+                    {"type": "AgentMessage", "content": []},
+                    timestamp="2026-01-01T00:00:09Z",
+                ),
+                item_completed(
+                    "t1",
+                    {
+                        "type": "McpToolCall",
+                        "server": "poll",
+                        "tool": "write_stdin",
+                        "duration": {"secs": 5, "nanos": 0},
+                    },
+                    timestamp="2026-01-01T00:00:14Z",
+                ),
+                task_complete("t1", 20000),
+            ]
+        )
+        try:
+            turn = parse_turns(path)[0]
+        finally:
+            os.unlink(path)
+        parts = summarize(turn)["breakdown"]
+        total = (
+            parts["tools"]
+            + parts["wait"]
+            + parts["think"]
+            + parts["gen"]
+            + parts["other"]
+        )
+        self.assertAlmostEqual(total, parts["wall"])
+        self.assertGreaterEqual(parts["other"], 0.0)
+
+    def test_session_breakdown_sums_to_wall(self):
+        turns = [
+            {"status": "complete", "duration_ms": 10000, "calls": [],
+             "tool_intervals": [(0.0, 2.0)], "polling_intervals": [(2.0, 3.0)]},
+            {"status": "complete", "duration_ms": 5000, "calls": [],
+             "reasoning_seconds": 2.0, "answer_seconds": 1.0},
+        ]
+        parts = summarize_session(turns)["breakdown"]
+        total = (
+            parts["tools"]
+            + parts["wait"]
+            + parts["think"]
+            + parts["gen"]
+            + parts["other"]
+        )
+        self.assertAlmostEqual(total, parts["wall"])
+
     def test_ignores_malformed_lines(self):
         handle = tempfile.NamedTemporaryFile(
             "w", suffix=".jsonl", delete=False, encoding="utf-8"

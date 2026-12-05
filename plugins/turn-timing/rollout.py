@@ -499,14 +499,74 @@ def summarize(turn):
         "call_count": len(calls),
         "tool_seconds": total_tool,
         "tool_seconds_source": "union" if span_tool else "duration",
+        "wait_seconds": polling_union_seconds(turn),
         "model_seconds": model_seconds,
         "token_speed": token_speed(turn),
         "wall_seconds": wall,
+        "breakdown": breakdown(turn, wall, total_tool),
         "categories": categories,
         "commands": by_command,
         "slowest": slowest,
         "histogram": histogram,
         "histogram_edges": edges,
+    }
+
+
+def polling_union_seconds(turn):
+    """Time covered by polling calls that only wait on another process."""
+    return _interval_union(turn.get("polling_intervals") or [])
+
+
+def _interval_union(intervals):
+    if not intervals:
+        return 0.0
+    ordered = sorted(intervals)
+    total = 0.0
+    start, end = ordered[0]
+    for begin, finish in ordered[1:]:
+        if begin <= end:
+            end = max(end, finish)
+        else:
+            total += end - start
+            start, end = begin, finish
+    total += end - start
+    return max(0.0, total)
+
+
+def breakdown(turn, wall, tool_seconds):
+    """Split wall time into parts that sum back to the wall time.
+
+    tools + wait + think + gen are measured. ``other`` is the remainder
+    (model scheduling, first-token latency, retries). The parts are clamped so
+    the remainder never goes negative.
+    """
+    return parts_breakdown(
+        wall,
+        tool_seconds,
+        polling_union_seconds(turn),
+        turn.get("reasoning_seconds") or 0.0,
+        turn.get("answer_seconds") or 0.0,
+    )
+
+
+def parts_breakdown(wall, tools, wait, think, gen):
+    """Clamp parts in order so they sum exactly to the wall time."""
+    wall = wall or 0.0
+    tools = min(tools or 0.0, wall)
+    remaining = max(0.0, wall - tools)
+    wait = min(wait or 0.0, remaining)
+    remaining -= wait
+    think = min(think or 0.0, remaining)
+    remaining -= think
+    gen = min(gen or 0.0, remaining)
+    remaining -= gen
+    return {
+        "wall": wall,
+        "tools": tools,
+        "wait": wait,
+        "think": think,
+        "gen": gen,
+        "other": max(0.0, remaining),
     }
 
 
@@ -519,6 +579,7 @@ def summarize_session(turns, now=None):
     calls = []
     total_wall = 0.0
     total_tool = 0.0
+    total_wait = 0.0
     reasoning = 0.0
     answer = 0.0
     tokens = 0.0
@@ -535,6 +596,7 @@ def summarize_session(turns, now=None):
             wall = max(0.0, now - turn["started_ts"])
         total_wall += wall or 0.0
         total_tool += tool_union_seconds(turn)
+        total_wait += polling_union_seconds(turn)
         reasoning += turn.get("reasoning_seconds") or 0.0
         answer += turn.get("answer_seconds") or 0.0
         speed = token_speed(turn)
@@ -580,10 +642,14 @@ def summarize_session(turns, now=None):
         "turn_count": len(turns),
         "call_count": len(calls),
         "tool_seconds": total_tool,
+        "wait_seconds": total_wait,
         "model_seconds": model_seconds,
         "reasoning_seconds": reasoning,
         "answer_seconds": answer,
         "wall_seconds": total_wall,
+        "breakdown": parts_breakdown(
+            total_wall, total_tool, total_wait, reasoning, answer
+        ),
         "token_speed": (
             {
                 "tokens_per_second": tokens / model_measured,

@@ -383,6 +383,12 @@ def render_turn(state, turn):
         chips.append(dot())
         chips.append(text(f"think {fmt(reasoning)}", color="status-mode"))
         chips.append(text(f"gen {fmt(answer)}", color="status-mode"))
+    parts = stats.get("breakdown") or {}
+    if parts.get("wait", 0) >= 0.1:
+        chips.append(dot())
+        chips.append(text(f"wait {fmt(parts['wait'])}", color="status-metadata"))
+    if parts.get("other", 0) >= 0.1:
+        chips.append(text(f"other {fmt(parts['other'])}", color="status-metadata"))
     speed = stats.get("token_speed")
     if speed and speed["tokens_per_second"] > 0:
         chips.append(dot())
@@ -453,6 +459,12 @@ def render_session(state, turns):
         chips.append(dot())
         chips.append(text(f"think {fmt(reasoning)}", color="status-mode"))
         chips.append(text(f"gen {fmt(answer)}", color="status-mode"))
+    parts = stats.get("breakdown") or {}
+    if parts.get("wait", 0) >= 0.1:
+        chips.append(dot())
+        chips.append(text(f"wait {fmt(parts['wait'])}", color="status-metadata"))
+    if parts.get("other", 0) >= 0.1:
+        chips.append(text(f"other {fmt(parts['other'])}", color="status-metadata"))
     speed = stats.get("token_speed")
     if speed and speed["tokens_per_second"] > 0:
         chips.append(dot())
