@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+from datetime import datetime
 
 
 def codex_home():
@@ -50,6 +51,16 @@ def duration_seconds(value):
     return None
 
 
+def parse_timestamp(value):
+    """Parse an ISO-8601 rollout timestamp into epoch seconds."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
 def tool_label(item):
     """Return a display label and category for a completed tool item."""
     kind = item.get("type")
@@ -89,6 +100,7 @@ def parse_turns(path):
     turns = []
     by_id = {}
     current = None
+    cursor = None
 
     with open(path, "r", encoding="utf-8", errors="replace") as handle:
         for line in handle:
@@ -115,11 +127,14 @@ def parse_turns(path):
                     "time_to_first_token_ms": None,
                     "status": "running",
                     "calls": [],
+                    "reasoning_seconds": 0.0,
+                    "answer_seconds": 0.0,
                 }
                 turns.append(turn)
                 if turn["turn_id"]:
                     by_id[turn["turn_id"]] = turn
                 current = turn
+                cursor = parse_timestamp(record.get("timestamp"))
                 continue
 
             if kind in ("task_complete", "turn_aborted"):
@@ -136,19 +151,30 @@ def parse_turns(path):
                 )
                 if current is turn:
                     current = None
+                    cursor = None
                 continue
 
             if kind == "item_completed":
                 item = payload.get("item")
                 if not isinstance(item, dict):
                     continue
+                now = parse_timestamp(record.get("timestamp"))
+                turn = by_id.get(payload.get("turn_id")) or current
+                if turn is not None and now is not None and cursor is not None:
+                    kind = item.get("type")
+                    span = max(0.0, now - cursor)
+                    if kind == "Reasoning":
+                        turn["reasoning_seconds"] += span
+                    elif kind == "AgentMessage":
+                        turn["answer_seconds"] += span
+                if now is not None:
+                    cursor = now
                 category, label = tool_label(item)
                 if category is None:
                     continue
                 seconds = duration_seconds(item.get("duration"))
                 if seconds is None:
                     continue
-                turn = by_id.get(payload.get("turn_id")) or current
                 if turn is None:
                     continue
                 turn["calls"].append(

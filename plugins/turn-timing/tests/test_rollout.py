@@ -147,6 +147,34 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(turns[0]["status"], "interrupted")
         self.assertEqual(turns[0]["duration_ms"], 4200)
 
+    def test_reasoning_time_estimated_from_timestamps(self):
+        path = write_rollout(
+            [
+                task_started("t1"),
+                item_completed(
+                    "t1",
+                    shell_item("ls", 1),
+                    timestamp="2026-01-01T00:00:00Z",
+                ),
+                item_completed(
+                    "t1",
+                    {"type": "Reasoning", "summary_text": ["thinking"]},
+                    timestamp="2026-01-01T00:00:05Z",
+                ),
+                item_completed(
+                    "t1",
+                    {"type": "AgentMessage", "content": []},
+                    timestamp="2026-01-01T00:00:09Z",
+                ),
+            ]
+        )
+        try:
+            turns = parse_turns(path)
+        finally:
+            os.unlink(path)
+        self.assertAlmostEqual(turns[0]["reasoning_seconds"], 5.0)
+        self.assertAlmostEqual(turns[0]["answer_seconds"], 4.0)
+
     def test_ignores_malformed_lines(self):
         handle = tempfile.NamedTemporaryFile(
             "w", suffix=".jsonl", delete=False, encoding="utf-8"

@@ -94,9 +94,20 @@ def print_turn(index, total, turn, show_calls, full):
     header.append(f"tool time {fmt(stats['tool_seconds'])}")
     print("  " + "  |  ".join(header))
 
+    reasoning = turn.get("reasoning_seconds") or 0.0
+    answer = turn.get("answer_seconds") or 0.0
+    if reasoning or answer:
+        print(
+            f"  reasoning ~{fmt(reasoning)}  |  answer ~{fmt(answer)}"
+            "  (estimated from log timestamps)"
+        )
+
     if elapsed and stats["tool_seconds"]:
         share = stats["tool_seconds"] / elapsed * 100
         print(f"  tool share of wall time: {share:.1f}%")
+    if elapsed and (reasoning or answer):
+        accounted = reasoning + answer + stats["tool_seconds"]
+        print(f"  accounted: ~{fmt(accounted)} of {fmt(elapsed)} wall")
     print()
 
     if not stats["categories"]:

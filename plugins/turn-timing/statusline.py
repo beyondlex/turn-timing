@@ -321,6 +321,12 @@ def render_turn(state, turn):
             color="status-usage",
         )
     )
+    reasoning = turn.get("reasoning_seconds") or 0.0
+    if reasoning >= 0.1:
+        chips.append(dot())
+        chips.append(
+            text(f"reasoning {fmt(reasoning)}", color="status-mode")
+        )
 
     for entry in stats["categories"][:MAX_CATEGORIES]:
         chips.append(dot())
