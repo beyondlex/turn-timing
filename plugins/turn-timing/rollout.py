@@ -88,6 +88,49 @@ def own_turns(turns, path):
     return owned or turns
 
 
+def subagent_activity(parent_thread_id, cache=None):
+    """Collect a subagent's timed activity, split into think/gen/tools/wait.
+
+    Returns a dict with interval lists so the caller can intersect them with the
+    parent's wait windows. Values are never summed across subagents naively:
+    parallel children overlap, so intervals must be unioned.
+    """
+    cache = cache if cache is not None else {}
+    cached = cache.get(parent_thread_id)
+    if cached is not None:
+        return cached
+    activity = {
+        "ids": [],
+        "think": [],
+        "gen": [],
+        "tools": [],
+        "wait": [],
+        "ttft": [],
+        "intervals": [],
+        "tokens": 0.0,
+    }
+    for path in find_subagent_rollouts(parent_thread_id):
+        meta = read_session_meta(path)
+        child_id = meta.get("id")
+        turns = own_turns(parse_turns(path), path)
+        if child_id:
+            activity["ids"].append(child_id)
+        for turn in turns:
+            activity["think"].extend(turn.get("reasoning_intervals") or [])
+            activity["gen"].extend(turn.get("answer_intervals") or [])
+            activity["tools"].extend(turn.get("tool_intervals") or [])
+            activity["wait"].extend(turn.get("polling_intervals") or [])
+            activity["ttft"].extend(turn.get("ttft_intervals") or [])
+            start = turn.get("started_ts")
+            end = turn.get("last_ts")
+            if isinstance(start, (int, float)) and isinstance(end, (int, float)):
+                activity["intervals"].append((start, end))
+            for response in turn.get("responses") or []:
+                activity["tokens"] += response.get("output_tokens") or 0
+    cache[parent_thread_id] = activity
+    return activity
+
+
 def subagent_tokens(parent_thread_id):
     """Sum output tokens produced by subagent rollouts of a parent thread."""
     total = 0
@@ -468,9 +511,17 @@ def _consume(lines, turns, by_id):
                     turn["last_reasoning_ts"] = now
                     turn["reasoning_seconds"] += span
                     turn["model_seconds"] += span
+                    if cursor is not None:
+                        turn.setdefault("reasoning_intervals", []).append(
+                            (cursor, now)
+                        )
                 elif kind == "AgentMessage":
                     turn["answer_seconds"] += span
                     turn["model_seconds"] += span
+                    if cursor is not None:
+                        turn.setdefault("answer_intervals", []).append(
+                            (cursor, now)
+                        )
                 elif kind in ("FileChange",):
                     pass
                 elif kind not in ("CommandExecution", "McpToolCall"):
@@ -638,6 +689,80 @@ def _interval_union(intervals):
     return max(0.0, total)
 
 
+def _clip(intervals, window):
+    """Clip intervals to a window, returning non-empty pieces."""
+    start, end = window
+    clipped = []
+    for a, b in intervals:
+        lo, hi = max(a, start), min(b, end)
+        if hi > lo:
+            clipped.append((lo, hi))
+    return clipped
+
+
+def expand_subagent_wait(wait_intervals, activity):
+    """Attribute parent wait windows to subagent think/gen/tools/idle.
+
+    The parent's wait windows are the source of truth for total wait time.
+    Subagent intervals are intersected with them, so parallel children are
+    never double counted and the parts sum back to the wait total.
+    """
+    result = {"think": 0.0, "gen": 0.0, "tools": 0.0, "idle": 0.0, "wait": 0.0}
+    if not wait_intervals:
+        return result
+    total_wait = _interval_union(wait_intervals)
+    result["wait"] = total_wait
+    occupied = []
+    # Assign each moment once: thinking and generation are model work and take
+    # priority over tool time, which may overlap while a child fans out.
+    for key in ("think", "gen", "tools"):
+        pieces = []
+        for window in wait_intervals:
+            pieces.extend(_clip(activity.get(key) or [], window))
+        # Remove time already attributed to an earlier, higher-priority kind.
+        free = _subtract_intervals(pieces, occupied)
+        unioned = _union_intervals(free)
+        occupied.extend(unioned)
+        result[key] = _interval_union(unioned)
+    # Subtract everything the subagents were doing to find true idle waiting.
+    result["idle"] = max(0.0, total_wait - _interval_union(occupied))
+    return result
+
+
+def _subtract_intervals(pieces, taken):
+    """Return pieces minus any time already covered by taken intervals."""
+    if not taken:
+        return pieces
+    free = []
+    for a, b in pieces:
+        cursor = a
+        for t0, t1 in sorted(taken):
+            if t1 <= cursor or t0 >= b:
+                continue
+            if t0 > cursor:
+                free.append((cursor, min(t0, b)))
+            cursor = max(cursor, t1)
+            if cursor >= b:
+                break
+        if cursor < b:
+            free.append((cursor, b))
+    return free
+
+
+def _union_intervals(intervals):
+    """Merge overlapping intervals and return the merged list."""
+    if not intervals:
+        return []
+    ordered = sorted(intervals)
+    merged = [list(ordered[0])]
+    for begin, finish in ordered[1:]:
+        if begin <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], finish)
+        else:
+            merged.append([begin, finish])
+    return [(a, b) for a, b in merged]
+
+
 def breakdown(turn, wall, tool_seconds):
     """Split wall time into parts that sum back to the wall time.
 
@@ -680,7 +805,7 @@ def parts_breakdown(wall, tools, wait, ttft, think, gen):
     }
 
 
-def summarize_session(turns, now=None):
+def summarize_session(turns, now=None, subagent_activity_data=None):
     """Aggregate every turn using the same accounting as summarize.
 
     Tool waits across turns are sequential, so their union times add up.
@@ -690,6 +815,7 @@ def summarize_session(turns, now=None):
     total_wall = 0.0
     total_tool = 0.0
     total_wait = 0.0
+    wait_intervals = []
     total_ttft = 0.0
     reasoning = 0.0
     answer = 0.0
@@ -704,6 +830,7 @@ def summarize_session(turns, now=None):
         total_wall += wall or 0.0
         total_tool += tool_union_seconds(turn)
         total_wait += polling_union_seconds(turn)
+        wait_intervals.extend(turn.get("polling_intervals") or [])
         total_ttft += turn.get("ttft_seconds") or 0.0
         reasoning += turn.get("reasoning_seconds") or 0.0
         answer += turn.get("answer_seconds") or 0.0
@@ -715,6 +842,9 @@ def summarize_session(turns, now=None):
             decode_seconds += speed.get("decode_seconds") or 0
 
     model_seconds = max(0.0, total_wall - total_tool) if total_tool else 0.0
+    wait_parts = None
+    if subagent_activity_data:
+        wait_parts = expand_subagent_wait(wait_intervals, subagent_activity_data)
     duration_total = sum(call["seconds"] for call in calls)
     scale = total_tool / duration_total if duration_total > 0 else 0.0
 
@@ -753,6 +883,7 @@ def summarize_session(turns, now=None):
         "call_count": len(calls),
         "tool_seconds": total_tool,
         "wait_seconds": total_wait,
+        "wait_parts": wait_parts,
         "model_seconds": model_seconds,
         "reasoning_seconds": reasoning,
         "answer_seconds": answer,

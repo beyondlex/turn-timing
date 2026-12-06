@@ -13,6 +13,7 @@ from rollout import (
     own_turns,
     parse_turns,
     read_session_meta,
+    subagent_activity,
     subagent_tokens,
     summarize,
     summarize_session,
@@ -394,6 +395,15 @@ def render_turn(state, turn):
     if parts.get("wait", 0) >= 0.1:
         chips.append(dot())
         chips.append(text(f"wait {fmt(parts['wait'])}", color="status-metadata"))
+        sub = stats.get("wait_parts")
+        if sub and (sub.get("think") or sub.get("gen") or sub.get("tools")):
+            chips.append(
+                text(
+                    f"(sub think {fmt(sub['think'])} gen {fmt(sub['gen'])}"
+                    f" tools {fmt(sub['tools'])})",
+                    color="status-metadata",
+                )
+            )
     if parts.get("ttft", 0) >= 0.1:
         chips.append(text(f"ttft {fmt(parts['ttft'])}", color="status-metadata"))
     if parts.get("other", 0) >= 0.1:
@@ -479,8 +489,9 @@ def parent_duration(path):
 
 def render_session(state, turns):
     """Render whole-session statistics in the footer."""
-    stats = summarize_session(turns, now=time.time())
     thread_id = (state.get("thread") or {}).get("id")
+    activity = subagent_activity(thread_id) if thread_id else None
+    stats = summarize_session(turns, now=time.time(), subagent_activity_data=activity)
     sub_count, sub_tokens = subagent_tokens(thread_id) if thread_id else (0, 0)
     if sub_count and sub_tokens:
         last = turns[-1]
@@ -517,6 +528,15 @@ def render_session(state, turns):
     if parts.get("wait", 0) >= 0.1:
         chips.append(dot())
         chips.append(text(f"wait {fmt(parts['wait'])}", color="status-metadata"))
+        sub = stats.get("wait_parts")
+        if sub and (sub.get("think") or sub.get("gen") or sub.get("tools")):
+            chips.append(
+                text(
+                    f"(sub think {fmt(sub['think'])} gen {fmt(sub['gen'])}"
+                    f" tools {fmt(sub['tools'])})",
+                    color="status-metadata",
+                )
+            )
     if parts.get("ttft", 0) >= 0.1:
         chips.append(text(f"ttft {fmt(parts['ttft'])}", color="status-metadata"))
     if parts.get("other", 0) >= 0.1:

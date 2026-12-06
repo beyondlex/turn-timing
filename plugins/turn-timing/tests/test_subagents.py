@@ -7,7 +7,12 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from rollout import find_subagent_rollouts, own_turns, subagent_tokens
+from rollout import (
+    expand_subagent_wait,
+    find_subagent_rollouts,
+    own_turns,
+    subagent_tokens,
+)
 
 
 def write(path, meta, tokens):
@@ -94,6 +99,46 @@ class SubagentTests(unittest.TestCase):
             handle.write(json.dumps({"type": "session_meta", "payload": {"id": "x"}}) + "\n")
         turns = [{"turn_id": "a", "parent_turn_id": None, "calls": []}]
         self.assertEqual(own_turns(turns, path), turns)
+
+
+class ExpandWaitTests(unittest.TestCase):
+    def test_parts_sum_to_wait(self):
+        waits = [(0.0, 100.0)]
+        activity = {
+            "think": [(10.0, 30.0)],
+            "gen": [(30.0, 40.0)],
+            "tools": [(40.0, 60.0)],
+        }
+        parts = expand_subagent_wait(waits, activity)
+        total = parts["think"] + parts["gen"] + parts["tools"] + parts["idle"]
+        self.assertAlmostEqual(total, parts["wait"])
+        self.assertAlmostEqual(parts["think"], 20.0)
+        self.assertAlmostEqual(parts["gen"], 10.0)
+        self.assertAlmostEqual(parts["tools"], 20.0)
+        self.assertAlmostEqual(parts["idle"], 50.0)
+
+    def test_overlapping_subagents_are_not_double_counted(self):
+        waits = [(0.0, 60.0)]
+        activity = {
+            "think": [(0.0, 30.0), (10.0, 40.0)],
+            "gen": [],
+            "tools": [],
+        }
+        parts = expand_subagent_wait(waits, activity)
+        self.assertAlmostEqual(parts["think"], 40.0)
+        self.assertAlmostEqual(parts["idle"], 20.0)
+
+    def test_tools_yield_to_model_time(self):
+        waits = [(0.0, 30.0)]
+        activity = {
+            "think": [(0.0, 20.0)],
+            "gen": [],
+            "tools": [(10.0, 30.0)],
+        }
+        parts = expand_subagent_wait(waits, activity)
+        self.assertAlmostEqual(parts["think"], 20.0)
+        self.assertAlmostEqual(parts["tools"], 10.0)
+        self.assertAlmostEqual(parts["idle"], 0.0)
 
 
 if __name__ == "__main__":

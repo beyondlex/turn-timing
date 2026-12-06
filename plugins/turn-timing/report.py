@@ -10,6 +10,8 @@ from rollout import (
     find_rollout,
     latest_rollout,
     parse_turns,
+    read_session_meta,
+    subagent_activity,
     summarize,
     summarize_session,
 )
@@ -237,7 +239,7 @@ def fmt_tokens(value):
     return str(int(value))
 
 
-def print_session_summary(turns, full):
+def print_session_summary(turns, full, thread_id=None):
     """Print an aggregate view of every turn in the session."""
     summaries = []
     for turn in turns:
@@ -276,7 +278,9 @@ def print_session_summary(turns, full):
         f"  |  model {fmt(total_model)} ({pct(total_model, total_wall)})"
         f"  |  calls {total_calls}"
     )
-    session_parts = summarize_session(turns).get("breakdown") or {}
+    activity = subagent_activity(thread_id) if thread_id else None
+    session = summarize_session(turns, subagent_activity_data=activity)
+    session_parts = session.get("breakdown") or {}
     if session_parts:
         total = (
             session_parts["tools"]
@@ -298,6 +302,14 @@ def print_session_summary(turns, full):
             f"  check: {fmt(total)} of {fmt(session_parts['wall'])}"
             f"  {'OK' if abs(total - session_parts['wall']) < 0.5 else 'MISMATCH'}"
         )
+        sub = session.get("wait_parts")
+        if sub and (sub.get("think") or sub.get("gen") or sub.get("tools")):
+            print(
+                f"  subagents in wait: think {fmt(sub['think'])}"
+                f"  |  gen {fmt(sub['gen'])}"
+                f"  |  tools {fmt(sub['tools'])}"
+                f"  |  idle {fmt(sub['idle'])}"
+            )
     if total_model_time > 0:
         print(
             f"  output {fmt_tokens(total_tokens)} tokens"
@@ -410,7 +422,8 @@ def main(argv=None):
         visible = turns
         if not args.include_current and looks_like_report_turn(turns[-1]):
             visible = turns[:-1] or turns
-        print_session_summary(visible, args.full)
+        thread_id = read_session_meta(path).get("id")
+        print_session_summary(visible, args.full, thread_id=thread_id)
         return 0
 
     selected = select_turns(turns, args)

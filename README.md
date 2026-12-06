@@ -11,6 +11,9 @@ current turn, updated in the footer without interrupting the running turn.
   `tools`, `wait`, `ttft`, `think`, `gen`, and `other`.
 - Tool-call count and tool time (parallel calls are unioned, `wait_agent` and
   `write_stdin` polling count as `wait`).
+- When subagents exist, `wait` is expanded into the children's `think`, `gen`,
+  and `tools` plus true `idle`, using interval intersection so parallel
+  children are never double counted.
 - Model output speed: output tokens over the time the model was actually
   responding (tool waits removed).
 - Per-category latency in the report: call count, total, p50, p90, max, plus a
