@@ -146,7 +146,13 @@ def tool_label(item):
     return None, None
 
 
-_POLLING_TOOLS = {"write_stdin", "wait", "sleep"}
+_POLLING_TOOLS = {
+    "write_stdin",
+    "wait",
+    "sleep",
+    "wait_agent",
+    "wait_agents",
+}
 
 
 def is_polling_call(name):

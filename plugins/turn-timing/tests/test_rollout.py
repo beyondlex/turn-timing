@@ -216,6 +216,31 @@ class ParseTests(unittest.TestCase):
         self.assertAlmostEqual(stats["tool_seconds"], 10.0)
         self.assertEqual(len(turn.get("polling_intervals") or []), 1)
 
+    def test_wait_agent_counts_as_wait(self):
+        def response(kind, call_id, name, ts):
+            return {
+                "type": "response_item",
+                "timestamp": ts,
+                "payload": {"type": kind, "call_id": call_id, "name": name},
+            }
+
+        path = write_rollout(
+            [
+                task_started("t1"),
+                response("function_call", "c1", "exec_command", "2026-01-01T00:00:00Z"),
+                response("function_call_output", "c1", None, "2026-01-01T00:00:02Z"),
+                response("function_call", "c2", "wait_agent", "2026-01-01T00:00:02Z"),
+                response("function_call_output", "c2", None, "2026-01-01T00:00:22Z"),
+                task_complete("t1", 25000),
+            ]
+        )
+        try:
+            turn = parse_turns(path)[0]
+        finally:
+            os.unlink(path)
+        self.assertAlmostEqual(summarize(turn)["tool_seconds"], 2.0)
+        self.assertEqual(len(turn.get("polling_intervals") or []), 1)
+
     def test_gen_does_not_span_intermediate_events(self):
         path = write_rollout(
             [
