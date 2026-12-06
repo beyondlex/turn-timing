@@ -42,24 +42,37 @@ def latest_rollout():
     return newest
 
 
+_META_CACHE = {}
+_SUBAGENT_CACHE = {}
+
+
 def read_session_meta(path):
-    """Return the session_meta payload for a rollout, or {}."""
+    """Return the session_meta payload for a rollout, or {}.
+
+    Rolls are append-only and session_meta is always the first record, so only
+    the first line is read. Results are cached by file signature.
+    """
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as handle:
-            for line in handle:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    record = json.loads(line)
-                except (json.JSONDecodeError, ValueError):
-                    continue
-                if record.get("type") == "session_meta":
-                    payload = record.get("payload")
-                    return payload if isinstance(payload, dict) else {}
+        stat = os.stat(path)
     except OSError:
         return {}
-    return {}
+    key = (stat.st_size, stat.st_mtime_ns)
+    cached = _META_CACHE.get(path)
+    if cached and cached[0] == key:
+        return cached[1]
+    payload = {}
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            line = handle.readline()
+        record = json.loads(line)
+        if record.get("type") == "session_meta":
+            value = record.get("payload")
+            if isinstance(value, dict):
+                payload = value
+    except (OSError, json.JSONDecodeError, ValueError):
+        payload = {}
+    _META_CACHE[path] = (key, payload)
+    return payload
 
 
 def find_subagent_rollouts(parent_thread_id):
@@ -67,12 +80,56 @@ def find_subagent_rollouts(parent_thread_id):
     sessions = codex_home() / "sessions"
     if not (parent_thread_id and sessions.is_dir()):
         return []
+    cached = _SUBAGENT_CACHE.get(parent_thread_id)
+    if cached is not None and cached[0] == _sessions_signature(sessions):
+        return cached[1]
+    # Child file names never contain the parent id, so meta must be read. Limit
+    # the scan to recent date directories to keep the first read cheap.
     matches = []
-    for path in sessions.rglob("rollout-*.jsonl"):
+    for path in _recent_rollouts(sessions):
         meta = read_session_meta(path)
         if meta.get("parent_thread_id") == parent_thread_id:
             matches.append(path)
-    return sorted(matches)
+    result = sorted(matches)
+    _SUBAGENT_CACHE[parent_thread_id] = (
+        _sessions_signature(sessions),
+        result,
+    )
+    return result
+
+
+def _sessions_signature(sessions):
+    """Cheap fingerprint for the sessions tree (date dirs change on new files)."""
+    try:
+        latest = 0.0
+        for day in sessions.iterdir():
+            if day.is_dir():
+                latest = max(latest, day.stat().st_mtime)
+    except OSError:
+        return 0.0
+    return latest
+
+
+def _recent_rollouts(sessions, months_back=2):
+    """Return rollout files from the most recent months.
+
+    Layout is sessions/<year>/<month>/<day>/rollout-*.jsonl.
+    """
+    months = []
+    try:
+        for year in sessions.iterdir():
+            if not year.is_dir():
+                continue
+            for month in year.iterdir():
+                if month.is_dir():
+                    months.append(month)
+    except OSError:
+        return []
+    months.sort(reverse=True)
+    files = []
+    for month in months[:months_back]:
+        files.extend(month.rglob("rollout-*.jsonl"))
+    return files
 
 
 def own_turns(turns, path):

@@ -47,6 +47,20 @@ DEFAULT_ITEMS = [
 
 # Cache parsed rollout prefixes so each poll only reads newly appended bytes.
 _CACHE = {}
+_SUB_CACHE = {}
+
+
+def cached_activity(thread_id):
+    """Return subagent activity, reusing the last scan for a couple of seconds."""
+    if not thread_id:
+        return None
+    now = time.time()
+    cached = _SUB_CACHE.get(thread_id)
+    if cached and now - cached[0] < 2.0:
+        return cached[1]
+    value = subagent_activity(thread_id)
+    _SUB_CACHE[thread_id] = (now, value)
+    return value
 
 
 def load_turns(path):
@@ -490,12 +504,13 @@ def parent_duration(path):
 def render_session(state, turns):
     """Render whole-session statistics in the footer."""
     thread_id = (state.get("thread") or {}).get("id")
-    activity = subagent_activity(thread_id) if thread_id else None
+    activity = cached_activity(thread_id)
     stats = summarize_session(turns, now=time.time(), subagent_activity_data=activity)
     sub_count, sub_tokens = subagent_tokens(thread_id) if thread_id else (0, 0)
     if sub_count and sub_tokens:
         base = stats.get("token_speed")
-        sub_seconds = _union_span(subagent_activity(thread_id).get("intervals") or [])
+        sub_info = cached_activity(thread_id) or {}
+        sub_seconds = _union_span(sub_info.get("intervals") or [])
         if base and sub_seconds > 0:
             tokens = base["output_tokens"] + sub_tokens
             seconds = base["seconds"] + sub_seconds
