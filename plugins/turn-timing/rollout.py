@@ -75,6 +75,19 @@ def find_subagent_rollouts(parent_thread_id):
     return sorted(matches)
 
 
+def own_turns(turns, path):
+    """Drop turns inherited from a forked parent snapshot.
+
+    A fork copies the parent's prior turns into the child rollout. Only turns
+    whose attribution points at another turn were actually run by this thread.
+    """
+    meta = read_session_meta(path)
+    if not (meta.get("forked_from_id") or meta.get("parent_thread_id")):
+        return turns
+    owned = [turn for turn in turns if turn.get("parent_turn_id")]
+    return owned or turns
+
+
 def subagent_tokens(parent_thread_id):
     """Sum output tokens produced by subagent rollouts of a parent thread."""
     total = 0
@@ -317,8 +330,13 @@ def _consume(lines, turns, by_id):
 
         kind = payload.get("type")
         if kind == "task_started":
+            attribution = payload.get("turn_attribution")
+            parent_turn = None
+            if isinstance(attribution, dict):
+                parent_turn = attribution.get("parent_turn_id")
             turn = {
                 "turn_id": payload.get("turn_id"),
+                "parent_turn_id": parent_turn,
                 "started_at": payload.get("started_at"),
                 "started_ts": parse_timestamp(record.get("timestamp")),
                 "completed_at": None,

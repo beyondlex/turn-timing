@@ -10,6 +10,7 @@ from rollout import (
     _consume,
     best_speed,
     find_rollout,
+    own_turns,
     parse_turns,
     read_session_meta,
     subagent_tokens,
@@ -433,6 +434,7 @@ def render(state):
     except OSError as error:
         return notice(state, f"cannot read log ({error.errno})")
 
+    turns = own_turns(turns, path)
     if not turns:
         return notice(state, "no turns recorded yet")
 

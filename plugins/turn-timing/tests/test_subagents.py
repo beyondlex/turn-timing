@@ -7,7 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from rollout import find_subagent_rollouts, subagent_tokens
+from rollout import find_subagent_rollouts, own_turns, subagent_tokens
 
 
 def write(path, meta, tokens):
@@ -64,6 +64,36 @@ class SubagentTests(unittest.TestCase):
     def test_no_children(self):
         self.assertEqual(find_subagent_rollouts("missing"), [])
         self.assertEqual(subagent_tokens("missing"), (0, 0))
+
+    def test_fork_only_keeps_owned_turns(self):
+        path = os.path.join(self.sessions, "rollout-2026-01-01T00-00-00-child.jsonl")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(
+                    {
+                        "type": "session_meta",
+                        "payload": {
+                            "id": "child",
+                            "forked_from_id": "parent",
+                            "parent_thread_id": "parent",
+                        },
+                    }
+                )
+                + "\n"
+            )
+        turns = [
+            {"turn_id": "inherited", "parent_turn_id": None, "calls": []},
+            {"turn_id": "own", "parent_turn_id": "inherited", "calls": []},
+        ]
+        kept = own_turns(turns, path)
+        self.assertEqual([turn["turn_id"] for turn in kept], ["own"])
+
+    def test_non_fork_keeps_all_turns(self):
+        path = os.path.join(self.sessions, "rollout-2026-01-01T00-00-01-plain.jsonl")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"type": "session_meta", "payload": {"id": "x"}}) + "\n")
+        turns = [{"turn_id": "a", "parent_turn_id": None, "calls": []}]
+        self.assertEqual(own_turns(turns, path), turns)
 
 
 if __name__ == "__main__":
