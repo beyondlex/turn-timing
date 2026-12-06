@@ -814,9 +814,13 @@ def token_speed(turn, extra_tokens=0):
         return None
     total_output = sum(response.get("output_tokens") or 0 for response in ordered)
     total_output += extra_tokens or 0
+    all_output = total_output
     if len(ordered) > 1:
-        # The first response has no measured window, so exclude its tokens.
-        total_output -= ordered[0].get("output_tokens") or 0
+        # Windows skip the first response, so its tokens only count when the
+        # measured thinking/generation time covers the whole turn.
+        window_output = total_output - (ordered[0].get("output_tokens") or 0)
+    else:
+        window_output = 0
     tool_intervals = turn.get("tool_intervals") or []
     polling = turn.get("polling_intervals") or []
     busy = tool_intervals + polling
@@ -835,7 +839,19 @@ def token_speed(turn, extra_tokens=0):
                 for begin, finish in busy
             )
         elapsed += max(0.0, window)
-    if elapsed <= 0 or total_output <= 0:
+    # Prefer the measured thinking + generation time. It covers the whole turn
+    # and matches the tokens the model actually produced, unlike window sums
+    # that skip the first response and include unattributed gaps.
+    measured = (turn.get("reasoning_seconds") or 0.0) + (
+        turn.get("answer_seconds") or 0.0
+    )
+    if measured > 0 and all_output > 0:
+        rate_seconds = measured
+        rate_tokens = all_output
+    elif elapsed > 0 and window_output > 0:
+        rate_seconds = elapsed
+        rate_tokens = window_output
+    else:
         return None
     decode_tokens = sum(
         (response.get("decode_tokens") or 0)
@@ -851,12 +867,12 @@ def token_speed(turn, extra_tokens=0):
         decode_tokens / decode_seconds if decode_seconds > 0 else None
     )
     return {
-        "tokens_per_second": total_output / elapsed,
+        "tokens_per_second": rate_tokens / rate_seconds,
         "decode_tokens_per_second": decode_speed,
         "decode_tokens": decode_tokens,
         "decode_seconds": decode_seconds,
-        "output_tokens": total_output,
-        "seconds": elapsed,
+        "output_tokens": rate_tokens,
+        "seconds": rate_seconds,
     }
 
 

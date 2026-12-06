@@ -473,6 +473,22 @@ class SummaryTests(unittest.TestCase):
         self.assertAlmostEqual(value, 40.0)
         self.assertEqual(kind, "model")
 
+    def test_speed_uses_think_plus_gen_when_available(self):
+        turn = {
+            "started_ts": 100.0,
+            "duration_ms": 60000,
+            "reasoning_seconds": 10.0,
+            "answer_seconds": 10.0,
+            "responses": [
+                {"ts": 120.0, "output_tokens": 3000},
+                {"ts": 150.0, "output_tokens": 3000},
+            ],
+        }
+        speed = summarize(turn)["token_speed"]
+        # 6000 tokens over 20s of measured thinking + generation.
+        self.assertAlmostEqual(speed["tokens_per_second"], 300.0)
+        self.assertAlmostEqual(speed["seconds"], 20.0)
+
     def test_parallel_tool_intervals_count_overlap_once(self):
         turn = {
             "duration_ms": 10000,
