@@ -126,7 +126,7 @@ def print_turn(index, total, turn, show_calls, full):
     speed = stats.get("token_speed")
     value, kind = best_speed(speed)
     if value:
-        label = "decode" if kind == "decode" else "average"
+        label = "model" if kind == "model" else "decode"
         print(
             f"  token speed ~{value:.0f} tok/s ({label})"
         )
@@ -136,6 +136,7 @@ def print_turn(index, total, turn, show_calls, full):
         total = (
             parts["tools"]
             + parts["wait"]
+            + parts["ttft"]
             + parts["think"]
             + parts["gen"]
             + parts["other"]
@@ -146,9 +147,12 @@ def print_turn(index, total, turn, show_calls, full):
             f"  |  wait {fmt(parts['wait'])} ({pct(parts['wait'], wall)})"
         )
         print(
-            f"    think {fmt(parts['think'])} ({pct(parts['think'], wall)})"
+            f"    ttft {fmt(parts['ttft'])} ({pct(parts['ttft'], wall)})"
+            f"  |  think {fmt(parts['think'])} ({pct(parts['think'], wall)})"
             f"  |  gen {fmt(parts['gen'])} ({pct(parts['gen'], wall)})"
-            f"  |  other {fmt(parts['other'])} ({pct(parts['other'], wall)})"
+        )
+        print(
+            f"    other {fmt(parts['other'])} ({pct(parts['other'], wall)})"
         )
         print(
             f"  check: {fmt(total)} of {fmt(wall)} wall"
@@ -277,6 +281,7 @@ def print_session_summary(turns, full):
         total = (
             session_parts["tools"]
             + session_parts["wait"]
+            + session_parts["ttft"]
             + session_parts["think"]
             + session_parts["gen"]
             + session_parts["other"]
@@ -284,6 +289,7 @@ def print_session_summary(turns, full):
         print(
             f"  breakdown: tools {fmt(session_parts['tools'])}"
             f"  |  wait {fmt(session_parts['wait'])}"
+            f"  |  ttft {fmt(session_parts['ttft'])}"
             f"  |  think {fmt(session_parts['think'])}"
             f"  |  gen {fmt(session_parts['gen'])}"
             f"  |  other {fmt(session_parts['other'])}"

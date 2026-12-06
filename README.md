@@ -7,11 +7,14 @@ current turn, updated in the footer without interrupting the running turn.
 
 - The standard statusline items you selected in `/statusline` (run state, model,
   cwd, git branch, tokens, context, rate limits, and so on).
-- Turn state (`running` / `done` / `interrupted`) and wall-clock duration.
-- Tool-call count and total tool time.
-- Per-category latency: call count, total, p50, p90, max.
-- The three slowest calls in the turn.
-- A duration histogram (`<0.5s`, `0.5-2s`, `2-10s`, `>10s`).
+- A wall-time breakdown that always sums back to the total:
+  `tools`, `wait`, `ttft`, `think`, `gen`, and `other`.
+- Tool-call count and tool time (parallel calls are unioned, `wait_agent` and
+  `write_stdin` polling count as `wait`).
+- Model output speed: output tokens over the time the model was actually
+  responding (tool waits removed).
+- Per-category latency in the report: call count, total, p50, p90, max, plus a
+  duration histogram.
 
 A custom statusline provider replaces the default one rather than wrapping it,
 so this provider renders the selected standard items itself on the first line.

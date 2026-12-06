@@ -355,6 +355,10 @@ def _consume(lines, turns, by_id):
             turn["completed_at"] = payload.get("completed_at")
             turn["duration_ms"] = payload.get("duration_ms")
             turn["time_to_first_token_ms"] = payload.get("time_to_first_token_ms")
+            if isinstance(payload.get("time_to_first_token_ms"), (int, float)):
+                turn["ttft_seconds"] = (
+                    payload["time_to_first_token_ms"] / 1000.0
+                )
             turn["status"] = (
                 "interrupted"
                 if kind == "turn_aborted"
@@ -497,12 +501,12 @@ def summarize(turn):
         else sum(call["seconds"] for call in calls)
     )
     wall = turn_wall_seconds(turn)
-    # Model time is whatever wall time is not spent waiting on tools. This keeps
-    # tools + model + other == wall even when calls run in parallel.
-    if wall is not None and span_tool:
-        model_seconds = max(0.0, wall - total_tool)
-    else:
-        model_seconds = turn.get("model_seconds") or 0.0
+    # Model time is whatever wall time is not spent on tools or waiting.
+    parts = breakdown(turn, wall, total_tool)
+    model_seconds = max(
+        0.0,
+        (parts["wall"] or 0.0) - parts["tools"] - parts["wait"],
+    )
 
     groups = {}
     for call in calls:
@@ -586,7 +590,7 @@ def summarize(turn):
         "model_seconds": model_seconds,
         "token_speed": token_speed(turn),
         "wall_seconds": wall,
-        "breakdown": breakdown(turn, wall, total_tool),
+        "breakdown": parts,
         "categories": categories,
         "commands": by_command,
         "slowest": slowest,
@@ -619,26 +623,30 @@ def _interval_union(intervals):
 def breakdown(turn, wall, tool_seconds):
     """Split wall time into parts that sum back to the wall time.
 
-    tools + wait + think + gen are measured. ``other`` is the remainder
-    (model scheduling, first-token latency, retries). The parts are clamped so
-    the remainder never goes negative.
+    tools + wait + ttft + think + gen are measured. ``other`` is the remainder
+    (model scheduling, retries, uncovered gaps). Parts are clamped so the
+    remainder never goes negative.
     """
+    ttft = turn.get("ttft_seconds") or 0.0
     return parts_breakdown(
         wall,
         tool_seconds,
         polling_union_seconds(turn),
+        ttft,
         turn.get("reasoning_seconds") or 0.0,
         turn.get("answer_seconds") or 0.0,
     )
 
 
-def parts_breakdown(wall, tools, wait, think, gen):
+def parts_breakdown(wall, tools, wait, ttft, think, gen):
     """Clamp parts in order so they sum exactly to the wall time."""
     wall = wall or 0.0
     tools = min(tools or 0.0, wall)
     remaining = max(0.0, wall - tools)
     wait = min(wait or 0.0, remaining)
     remaining -= wait
+    ttft = min(ttft or 0.0, remaining)
+    remaining -= ttft
     think = min(think or 0.0, remaining)
     remaining -= think
     gen = min(gen or 0.0, remaining)
@@ -647,6 +655,7 @@ def parts_breakdown(wall, tools, wait, think, gen):
         "wall": wall,
         "tools": tools,
         "wait": wait,
+        "ttft": ttft,
         "think": think,
         "gen": gen,
         "other": max(0.0, remaining),
@@ -663,6 +672,7 @@ def summarize_session(turns, now=None):
     total_wall = 0.0
     total_tool = 0.0
     total_wait = 0.0
+    total_ttft = 0.0
     reasoning = 0.0
     answer = 0.0
     tokens = 0.0
@@ -676,6 +686,7 @@ def summarize_session(turns, now=None):
         total_wall += wall or 0.0
         total_tool += tool_union_seconds(turn)
         total_wait += polling_union_seconds(turn)
+        total_ttft += turn.get("ttft_seconds") or 0.0
         reasoning += turn.get("reasoning_seconds") or 0.0
         answer += turn.get("answer_seconds") or 0.0
         speed = token_speed(turn)
@@ -729,7 +740,7 @@ def summarize_session(turns, now=None):
         "answer_seconds": answer,
         "wall_seconds": total_wall,
         "breakdown": parts_breakdown(
-            total_wall, total_tool, total_wait, reasoning, answer
+            total_wall, total_tool, total_wait, total_ttft, reasoning, answer
         ),
         "token_speed": (
             {
@@ -785,22 +796,27 @@ def token_speed(turn, extra_tokens=0):
         return None
     total_output = sum(response.get("output_tokens") or 0 for response in ordered)
     total_output += extra_tokens or 0
+    if len(ordered) > 1:
+        # The first response has no measured window, so exclude its tokens.
+        total_output -= ordered[0].get("output_tokens") or 0
     tool_intervals = turn.get("tool_intervals") or []
     polling = turn.get("polling_intervals") or []
     busy = tool_intervals + polling
     elapsed = 0.0
-    previous = turn.get("started_ts")
-    for response in ordered:
+    # The model is active between one response finishing and the next one
+    # finishing. The first response has no reliable start, so skip it.
+    for previous, response in zip(ordered, ordered[1:]):
         end = response["ts"]
-        start = previous if isinstance(previous, (int, float)) else end
+        start = previous["ts"]
         window = max(0.0, end - start)
+        if window > 300:
+            continue
         if busy and window > 0:
             window -= sum(
                 max(0.0, min(end, finish) - max(start, begin))
                 for begin, finish in busy
             )
         elapsed += max(0.0, window)
-        previous = end
     if elapsed <= 0 or total_output <= 0:
         return None
     decode_tokens = sum(
@@ -827,15 +843,20 @@ def token_speed(turn, extra_tokens=0):
 
 
 def best_speed(speed):
-    """Return the most accurate speed available: decode first, then average."""
+    """Return the most accurate speed available.
+
+    The whole-response rate (output tokens over time the model was active) is
+    the closest available measure of model output speed. The decode-only rate
+    is kept as a secondary figure because it only covers the tail of a response.
+    """
     if not speed:
         return None, None
+    average = speed.get("tokens_per_second")
+    if average and average > 0:
+        return average, "model"
     decode = speed.get("decode_tokens_per_second")
     if decode and decode > 0:
         return decode, "decode"
-    average = speed.get("tokens_per_second")
-    if average and average > 0:
-        return average, "avg"
     return None, None
 
 

@@ -331,6 +331,7 @@ class ParseTests(unittest.TestCase):
         total = (
             parts["tools"]
             + parts["wait"]
+            + parts["ttft"]
             + parts["think"]
             + parts["gen"]
             + parts["other"]
@@ -349,6 +350,7 @@ class ParseTests(unittest.TestCase):
         total = (
             parts["tools"]
             + parts["wait"]
+            + parts["ttft"]
             + parts["think"]
             + parts["gen"]
             + parts["other"]
@@ -444,6 +446,32 @@ class SummaryTests(unittest.TestCase):
     def test_token_speed_none_without_usage(self):
         stats = summarize({"calls": []})
         self.assertIsNone(stats["token_speed"])
+
+    def test_ttft_is_a_separate_part(self):
+        turn = {
+            "duration_ms": 20000,
+            "time_to_first_token_ms": 3000,
+            "ttft_seconds": 3.0,
+            "calls": [],
+        }
+        parts = summarize(turn)["breakdown"]
+        self.assertAlmostEqual(parts["ttft"], 3.0)
+        total = sum(
+            parts[k] for k in ("tools", "wait", "ttft", "think", "gen", "other")
+        )
+        self.assertAlmostEqual(total, parts["wall"])
+
+    def test_best_speed_prefers_whole_response_rate(self):
+        from rollout import best_speed
+
+        value, kind = best_speed(
+            {
+                "tokens_per_second": 40.0,
+                "decode_tokens_per_second": 400.0,
+            }
+        )
+        self.assertAlmostEqual(value, 40.0)
+        self.assertEqual(kind, "model")
 
     def test_parallel_tool_intervals_count_overlap_once(self):
         turn = {
