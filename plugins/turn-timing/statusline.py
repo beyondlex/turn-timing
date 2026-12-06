@@ -494,16 +494,83 @@ def render_session(state, turns):
     stats = summarize_session(turns, now=time.time(), subagent_activity_data=activity)
     sub_count, sub_tokens = subagent_tokens(thread_id) if thread_id else (0, 0)
     if sub_count and sub_tokens:
-        last = turns[-1]
-        merged = token_speed(last, extra_tokens=sub_tokens)
         base = stats.get("token_speed")
-        if merged and base:
+        sub_seconds = _union_span(subagent_activity(thread_id).get("intervals") or [])
+        if base and sub_seconds > 0:
+            tokens = base["output_tokens"] + sub_tokens
+            seconds = base["seconds"] + sub_seconds
             stats["token_speed"] = {
-                "tokens_per_second": merged["output_tokens"]
-                / max(merged["seconds"], 1e-6),
-                "output_tokens": merged["output_tokens"],
-                "seconds": merged["seconds"],
+                "tokens_per_second": tokens / seconds,
+                "output_tokens": tokens,
+                "seconds": seconds,
             }
+
+    chips = standard_chips(state)
+    if chips:
+        chips.append(dot())
+
+    elapsed = stats.get("wall_seconds")
+    if elapsed is not None:
+        chips.append(text(fmt(elapsed), color="status-state", weight="bold"))
+    chips.append(
+        text(
+            f"tools {fmt(stats['tool_seconds'])} {stats['call_count']}×",
+            color="status-usage",
+        )
+    )
+    reasoning = stats.get("reasoning_seconds") or 0.0
+    answer = stats.get("answer_seconds") or 0.0
+    if reasoning >= 0.1 or answer >= 0.1:
+        chips.append(dot())
+        chips.append(text(f"think {fmt(reasoning)}", color="status-mode"))
+        chips.append(text(f"gen {fmt(answer)}", color="status-mode"))
+    parts = stats.get("breakdown") or {}
+    if parts.get("wait", 0) >= 0.1:
+        chips.append(dot())
+        chips.append(text(f"wait {fmt(parts['wait'])}", color="status-metadata"))
+        sub = stats.get("wait_parts")
+        if sub and (sub.get("think") or sub.get("gen") or sub.get("tools")):
+            chips.append(
+                text(
+                    f"(sub think {fmt(sub['think'])} gen {fmt(sub['gen'])}"
+                    f" tools {fmt(sub['tools'])})",
+                    color="status-metadata",
+                )
+            )
+    if parts.get("ttft", 0) >= 0.1:
+        chips.append(text(f"ttft {fmt(parts['ttft'])}", color="status-metadata"))
+    if parts.get("other", 0) >= 0.1:
+        chips.append(text(f"other {fmt(parts['other'])}", color="status-metadata"))
+    speed = stats.get("token_speed")
+    value, _ = best_speed(speed)
+    if value:
+        chips.append(dot())
+        chips.append(text(f"{value:.0f} tok/s", color="status-usage"))
+
+    for entry in stats["categories"][:MAX_CATEGORIES]:
+        chips.append(dot())
+        chips.append(text(entry["category"], color="status-metadata"))
+        chips.append(
+            text(f"{fmt(entry['total'])} {entry['count']}×", color="status-usage")
+        )
+
+    return row(chips, gap=1)
+
+
+def _union_span(intervals):
+    """Total time covered by intervals, counting overlaps once."""
+    if not intervals:
+        return 0.0
+    ordered = sorted(intervals)
+    total = 0.0
+    start, end = ordered[0]
+    for begin, finish in ordered[1:]:
+        if begin <= end:
+            end = max(end, finish)
+        else:
+            total += end - start
+            start, end = begin, finish
+    return total + end - start
 
     chips = standard_chips(state)
     if chips:

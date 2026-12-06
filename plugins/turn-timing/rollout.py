@@ -943,46 +943,32 @@ def token_speed(turn, extra_tokens=0):
     ordered = [r for r in responses if isinstance(r.get("ts"), (int, float))]
     if len(ordered) < 1:
         return None
-    total_output = sum(response.get("output_tokens") or 0 for response in ordered)
-    total_output += extra_tokens or 0
-    all_output = total_output
-    if len(ordered) > 1:
-        # Windows skip the first response, so its tokens only count when the
-        # measured thinking/generation time covers the whole turn.
-        window_output = total_output - (ordered[0].get("output_tokens") or 0)
-    else:
-        window_output = 0
     tool_intervals = turn.get("tool_intervals") or []
     polling = turn.get("polling_intervals") or []
     busy = tool_intervals + polling
+    # Each response covers a window from the previous response (or the turn's
+    # start) to when this response's usage was recorded. Tool execution inside
+    # the window is removed, leaving time the model was actually working.
     elapsed = 0.0
-    # The model is active between one response finishing and the next one
-    # finishing. The first response has no reliable start, so skip it.
-    for previous, response in zip(ordered, ordered[1:]):
+    window_tokens = 0.0
+    previous = turn.get("started_ts")
+    for index, response in enumerate(ordered):
         end = response["ts"]
-        start = previous["ts"]
+        start = previous if isinstance(previous, (int, float)) else end
         window = max(0.0, end - start)
-        if window > 300:
-            continue
         if busy and window > 0:
             window -= sum(
                 max(0.0, min(end, finish) - max(start, begin))
                 for begin, finish in busy
             )
         elapsed += max(0.0, window)
-    # Prefer the measured thinking + generation time. It covers the whole turn
-    # and matches the tokens the model actually produced, unlike window sums
-    # that skip the first response and include unattributed gaps.
-    measured = (turn.get("reasoning_seconds") or 0.0) + (
-        turn.get("answer_seconds") or 0.0
-    )
-    if measured > 0 and all_output > 0:
-        rate_seconds = measured
-        rate_tokens = all_output
-    elif elapsed > 0 and window_output > 0:
-        rate_seconds = elapsed
-        rate_tokens = window_output
-    else:
+        window_tokens += response.get("output_tokens") or 0
+        previous = end
+    # Tokens with no measured window cannot be paired with time here; callers
+    # that want to include subagent tokens must also add their time.
+    rate_tokens = window_tokens
+    rate_seconds = elapsed
+    if rate_seconds <= 0 or rate_tokens <= 0:
         return None
     decode_tokens = sum(
         (response.get("decode_tokens") or 0)

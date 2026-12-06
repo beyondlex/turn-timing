@@ -14,8 +14,9 @@ current turn, updated in the footer without interrupting the running turn.
 - When subagents exist, `wait` is expanded into the children's `think`, `gen`,
   and `tools` plus true `idle`, using interval intersection so parallel
   children are never double counted.
-- Model output speed: output tokens over the time the model was actually
-  responding (tool waits removed).
+- Model output speed: output tokens per second across full response windows,
+  with tool execution removed. Tokens include reasoning and tool-call
+  arguments, so the numerator and denominator cover the same responses.
 - Per-category latency in the report: call count, total, p50, p90, max, plus a
   duration histogram.
 
